@@ -135,6 +135,11 @@ public class MainActivity extends Activity {
     private RecyclerView trendingRv;
     private HighlightRowAdapter trendingAdapter;
 
+    private LinearLayout homeUpdateFooter;
+    private TextView homeUpdateStatusText;
+    private TextView settingsUpdateSub;
+    private String lastOtaStatusText = "Tap to check GitHub Releases for new MN TV & CleanFrame updates";
+
     // Secondary tabs
     private LinearLayout appsTabView;
     private RecyclerView allAppsGridRv;
@@ -247,7 +252,7 @@ public class MainActivity extends Activity {
         selectTab(TAB_HOME, false);
         registerReceivers();
         registerNetworkCallback();
-        handler.postDelayed(() -> UpdateManager.checkSilentlyIfDue(this, this::showFeedback), 5000L);
+        handler.postDelayed(() -> UpdateManager.checkSilentlyIfDue(this, this::showFeedback, this::updateOtaStatusText), 5000L);
     }
 
     private void rebuildStyledChromeAndHome() {
@@ -1062,6 +1067,9 @@ public class MainActivity extends Activity {
         // Continue Watching Row (strictly hidden when zero unfinished videos exist!)
         buildContinueWatchingSection(homeColumn, contentW);
 
+        // Online System Updates Footer Button (visible below Home in all styles!)
+        buildHomeUpdateFooterSection(homeColumn);
+
         scroll.addView(homeColumn, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return scroll;
@@ -1588,6 +1596,88 @@ public class MainActivity extends Activity {
 
         parent.addView(cwSectionContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    // --- ONLINE UPDATES FOOTER BAR (Below Home Content in All 3 Styles) ---
+    private void buildHomeUpdateFooterSection(LinearLayout parent) {
+        homeUpdateFooter = new LinearLayout(this);
+        homeUpdateFooter.setOrientation(LinearLayout.HORIZONTAL);
+        homeUpdateFooter.setGravity(Gravity.CENTER_VERTICAL);
+        homeUpdateFooter.setClipChildren(false);
+        homeUpdateFooter.setClipToPadding(false);
+
+        int padX = Math.round(screenW * 0.020f);
+        int padY = Math.round(screenH * 0.018f);
+        homeUpdateFooter.setPadding(padX, padY, padX, padY);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xC8121B2E);
+        cardBg.setCornerRadius(screenH * 0.018f);
+        cardBg.setStroke(Math.max(1, Math.round(screenH * 0.0018f)), 0x2AFFFFFF);
+        homeUpdateFooter.setBackground(cardBg);
+
+        LinearLayout infoCol = new LinearLayout(this);
+        infoCol.setOrientation(LinearLayout.VERTICAL);
+
+        String verName = UpdateManager.getInstalledVersionName(this, getPackageName());
+        TextView title = new TextView(this);
+        title.setText("System Updates  •  MN TV v" + (verName != null ? verName : "3.4"));
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0205f);
+        infoCol.addView(title);
+
+        homeUpdateStatusText = new TextView(this);
+        homeUpdateStatusText.setText(lastOtaStatusText);
+        homeUpdateStatusText.setTextColor(0xFFAFC0DC);
+        homeUpdateStatusText.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0165f);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = Math.round(screenH * 0.004f);
+        infoCol.addView(homeUpdateStatusText, stLp);
+
+        homeUpdateFooter.addView(infoCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView checkBtn = new TextView(this);
+        checkBtn.setText("Check for Updates");
+        checkBtn.setTextColor(0xFF0A101E);
+        checkBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        checkBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
+        checkBtn.setGravity(Gravity.CENTER);
+        int bPadX = Math.round(screenW * 0.018f);
+        int bPadY = Math.round(screenH * 0.011f);
+        checkBtn.setPadding(bPadX, bPadY, bPadX, bPadY);
+        checkBtn.setFocusable(true);
+        checkBtn.setFocusableInTouchMode(true);
+        stylePlayButton(checkBtn, false);
+        checkBtn.setOnFocusChangeListener((v, hasFocus) -> {
+            stylePlayButton(checkBtn, hasFocus);
+            animateFocusScale(v, hasFocus, 1.07f);
+            if (hasFocus) {
+                ambientGlow.animateToColor(0xFF3E6AE1);
+                smoothScrollHomeTo(homeUpdateFooter);
+            }
+        });
+        checkBtn.setOnClickListener(v -> runManualUpdateCheck());
+        homeUpdateFooter.addView(checkBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = Math.round(screenH * 0.022f);
+        parent.addView(homeUpdateFooter, fLp);
+    }
+
+    private void runManualUpdateCheck() {
+        UpdateManager.checkNow(this, false, this::showFeedback, this::updateOtaStatusText);
+    }
+
+    private void updateOtaStatusText(String status) {
+        if (status == null || status.isEmpty()) return;
+        lastOtaStatusText = status;
+        if (homeUpdateStatusText != null) homeUpdateStatusText.setText(status);
+        if (settingsUpdateSub != null) settingsUpdateSub.setText(status);
     }
 
     private void refreshDateAndGreeting() {
@@ -2429,10 +2519,12 @@ public class MainActivity extends Activity {
         LinearLayout row4 = new LinearLayout(this);
         row4.setOrientation(LinearLayout.HORIZONTAL);
         row4.setClipChildren(false);
-        row4.addView(makeSettingsActionCard("Online Software Updates",
-                "Check GitHub Releases for signed MN TV & CleanFrame updates",
-                0xD81B3850, halfW, utilH, gap, null,
-                () -> UpdateManager.checkNow(this, false, this::showFeedback)));
+        TextView[] updRef = new TextView[1];
+        row4.addView(makeSettingsActionCard("Check for Updates",
+                lastOtaStatusText,
+                0xD81B3850, halfW, utilH, gap, updRef,
+                this::runManualUpdateCheck));
+        settingsUpdateSub = updRef[0];
         row4.addView(makeSettingsActionCard("System Overview & Free RAM",
                 "Inspect device model, real available memory, storage & version",
                 0xD81D273B, halfW, utilH, 0, null, this::showSystemInfoDialog));
@@ -2680,7 +2772,7 @@ public class MainActivity extends Activity {
         }
 
         labels.add("Check for Online Updates");
-        runners.add(() -> UpdateManager.checkNow(this, false, this::showFeedback));
+        runners.add(this::runManualUpdateCheck);
 
         labels.add("System Overview & Free RAM");
         runners.add(this::showSystemInfoDialog);
@@ -3184,7 +3276,7 @@ public class MainActivity extends Activity {
                 .setTitle("MN TV System Overview")
                 .setMessage(buildSystemSummary())
                 .setPositiveButton("TV Settings", (d, w) -> openTvSettings())
-                .setNeutralButton("Check Updates", (d, w) -> UpdateManager.checkNow(this, false, this::showFeedback))
+                .setNeutralButton("Check Updates", (d, w) -> runManualUpdateCheck())
                 .setNegativeButton("Close", null)
                 .show();
     }
@@ -3344,9 +3436,10 @@ public class MainActivity extends Activity {
         String styleName = LauncherPrefs.launcherStyleName(LauncherPrefs.getLauncherStyle(this));
         String iconName = LauncherPrefs.iconStyleName(LauncherPrefs.getIconStyle(this));
 
+        String verName = UpdateManager.getInstalledVersionName(this, getPackageName());
         return String.format(Locale.US,
-                "MN TV v3.3  •  Style: %s (%s)\nDevice: %s (%s)  •  Android %s  •  Network: %s\nMemory: %d MB available / %d MB total  •  Storage: %.1f GB free / %.1f GB\nApps: %d installed  •  Unfinished videos tracked: %d",
-                styleName, iconName, Build.MODEL, Build.HARDWARE, Build.VERSION.RELEASE,
+                "MN TV v%s  •  Style: %s (%s)\nDevice: %s (%s)  •  Android %s  •  Network: %s\nMemory: %d MB available / %d MB total  •  Storage: %.1f GB free / %.1f GB\nApps: %d installed  •  Unfinished videos tracked: %d",
+                verName != null ? verName : "3.4", styleName, iconName, Build.MODEL, Build.HARDWARE, Build.VERSION.RELEASE,
                 isOnline() ? "Online" : "Offline", availMb, totalMb, freeGb, totalGb,
                 allApps.size(), cwCount);
     }

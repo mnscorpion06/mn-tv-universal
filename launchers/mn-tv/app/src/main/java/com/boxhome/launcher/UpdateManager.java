@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
 /**
  * Built-in Over-The-Air (OTA) Update Manager for MN TV & CleanFrame.
  * Checks GitHub Releases (update.json) over HTTPS, verifies SHA-256 integrity,
+ * shows a clear output dialog whether an update is available or already up to date,
  * and hands verified release APKs directly to Android's system PackageInstaller.
  */
 final class UpdateManager {
@@ -48,19 +49,27 @@ final class UpdateManager {
         void show(String message);
     }
 
+    interface StatusSink {
+        void onStatus(String statusLine);
+    }
+
     static final class ReleaseEntry {
         final String appName;
         final String packageName;
+        final int installedCode;
+        final String installedName;
         final int versionCode;
         final String versionName;
         final String apkUrl;
         final String sha256;
         final String notes;
 
-        ReleaseEntry(String appName, String packageName, int versionCode, String versionName,
-                     String apkUrl, String sha256, String notes) {
+        ReleaseEntry(String appName, String packageName, int installedCode, String installedName,
+                     int versionCode, String versionName, String apkUrl, String sha256, String notes) {
             this.appName = appName;
             this.packageName = packageName;
+            this.installedCode = installedCode;
+            this.installedName = installedName;
             this.versionCode = versionCode;
             this.versionName = versionName;
             this.apkUrl = apkUrl;
@@ -69,82 +78,16 @@ final class UpdateManager {
         }
     }
 
-    static void checkSilentlyIfDue(Activity activity, FeedbackSink feedback) {
-        if (UPDATE_MANIFEST_URL.contains("__GITHUB_REPO__")) return;
-        SharedPreferences sp = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        long last = sp.getLong(KEY_LAST_CHECK, 0L);
-        if (System.currentTimeMillis() - last < AUTO_CHECK_INTERVAL_MS) return;
-        sp.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply();
-        checkNow(activity, true, feedback);
+    static String getInstalledVersionName(Context ctx, String pkg) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return (pi.versionName != null && !pi.versionName.isEmpty()) ? pi.versionName : "1.0";
+        } catch (Exception e) {
+            return null;
+        }
     }
 
-    static void checkNow(Activity activity, boolean silentIfUpToDate, FeedbackSink feedback) {
-        if (UPDATE_MANIFEST_URL.contains("__GITHUB_REPO__")) {
-            if (!silentIfUpToDate && feedback != null) {
-                feedback.show("Configure your GitHub repo URL in UpdateManager to enable online updates.");
-            }
-            return;
-        }
-        if (!silentIfUpToDate && feedback != null) {
-            feedback.show("Checking for online updates...");
-        }
-        final Context appCtx = activity.getApplicationContext();
-        EXEC.execute(() -> {
-            try {
-                String json = downloadText(UPDATE_MANIFEST_URL);
-                if (json == null || json.isEmpty()) {
-                    if (!silentIfUpToDate) {
-                        MAIN.post(() -> {
-                            if (feedback != null) feedback.show("Could not reach update server. Check Wi-Fi.");
-                        });
-                    }
-                    return;
-                }
-                JSONObject root = new JSONObject(json);
-                String notes = root.optString("changelog", "Bug fixes and improvements.");
-
-                ReleaseEntry mnUpdate = parseIfNewer(appCtx, "MN TV", "com.boxhome.launcher",
-                        root.optJSONObject("mnTv"), notes);
-                ReleaseEntry cfUpdate = parseIfNewer(appCtx, "CleanFrame", "com.cleanframe.tv",
-                        root.optJSONObject("cleanFrame"), notes);
-
-                MAIN.post(() -> {
-                    if (activity.isFinishing() || activity.isDestroyed()) return;
-                    if (mnUpdate != null) {
-                        showUpdateDialog(activity, mnUpdate, cfUpdate, feedback);
-                    } else if (cfUpdate != null) {
-                        showUpdateDialog(activity, cfUpdate, null, feedback);
-                    } else if (!silentIfUpToDate && feedback != null) {
-                        feedback.show("Your TV system is up to date.");
-                    }
-                });
-            } catch (Throwable t) {
-                if (!silentIfUpToDate) {
-                    MAIN.post(() -> {
-                        if (feedback != null) feedback.show("Update check failed.");
-                    });
-                }
-            }
-        });
-    }
-
-    private static ReleaseEntry parseIfNewer(Context ctx, String appName, String pkg,
-                                             JSONObject obj, String globalNotes) {
-        if (obj == null) return null;
-        int installedCode = getInstalledVersionCode(ctx, pkg);
-        if (installedCode < 0) return null; // App not installed on this TV
-        int remoteCode = obj.optInt("versionCode", 0);
-        String remoteName = obj.optString("versionName", "");
-        String apkUrl = obj.optString("apkUrl", "");
-        String sha256 = obj.optString("sha256", "");
-        String notes = obj.optString("changelog", globalNotes);
-        if (remoteCode > installedCode && apkUrl.startsWith("https://")) {
-            return new ReleaseEntry(appName, pkg, remoteCode, remoteName, apkUrl, sha256, notes);
-        }
-        return null;
-    }
-
-    private static int getInstalledVersionCode(Context ctx, String pkg) {
+    static int getInstalledVersionCode(Context ctx, String pkg) {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
             if (Build.VERSION.SDK_INT >= 28) {
@@ -158,17 +101,126 @@ final class UpdateManager {
         }
     }
 
-    private static void showUpdateDialog(Activity activity, ReleaseEntry primary,
-                                         ReleaseEntry secondary, FeedbackSink feedback) {
-        StringBuilder msg = new StringBuilder();
-        msg.append("A new version of ").append(primary.appName)
-                .append(" (v").append(primary.versionName).append(") is ready.\n\n");
-        if (primary.notes != null && !primary.notes.isEmpty()) {
-            msg.append("What's new:\n").append(primary.notes);
+    static void checkSilentlyIfDue(Activity activity, FeedbackSink feedback, StatusSink status) {
+        if (UPDATE_MANIFEST_URL.contains("__GITHUB_REPO__")) return;
+        SharedPreferences sp = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long last = sp.getLong(KEY_LAST_CHECK, 0L);
+        if (System.currentTimeMillis() - last < AUTO_CHECK_INTERVAL_MS) return;
+        sp.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply();
+        checkNow(activity, true, feedback, status);
+    }
+
+    static void checkNow(Activity activity, boolean silentIfUpToDate,
+                         FeedbackSink feedback, StatusSink status) {
+        if (UPDATE_MANIFEST_URL.contains("__GITHUB_REPO__")) {
+            if (!silentIfUpToDate && feedback != null) {
+                feedback.show("Configure your GitHub repo URL in UpdateManager to enable online updates.");
+            }
+            return;
         }
+        if (!silentIfUpToDate) {
+            if (feedback != null) feedback.show("Checking for online updates...");
+            if (status != null) status.onStatus("Checking GitHub Releases...");
+        }
+        final Context appCtx = activity.getApplicationContext();
+        EXEC.execute(() -> {
+            try {
+                String json = downloadText(UPDATE_MANIFEST_URL);
+                if (json == null || json.isEmpty()) {
+                    if (!silentIfUpToDate) {
+                        MAIN.post(() -> {
+                            if (status != null) status.onStatus("Could not reach update server — check Wi-Fi");
+                            if (feedback != null) feedback.show("Could not reach update server.");
+                            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                                showErrorDialog(activity, feedback, status);
+                            }
+                        });
+                    }
+                    return;
+                }
+                JSONObject root = new JSONObject(json);
+                String releaseTag = root.optString("releaseTag", "latest");
+                String notes = root.optString("changelog", "Bug fixes and improvements.");
+
+                ReleaseEntry mnUpdate = parseIfNewer(appCtx, "MN TV", "com.boxhome.launcher",
+                        root.optJSONObject("mnTv"), notes);
+                ReleaseEntry cfUpdate = parseIfNewer(appCtx, "CleanFrame", "com.cleanframe.tv",
+                        root.optJSONObject("cleanFrame"), notes);
+
+                MAIN.post(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    if (mnUpdate != null) {
+                        if (status != null) {
+                            status.onStatus("Update available: MN TV v" + mnUpdate.versionName
+                                    + " (" + releaseTag + ")");
+                        }
+                        showUpdateDialog(activity, releaseTag, mnUpdate, cfUpdate, feedback);
+                    } else if (cfUpdate != null) {
+                        if (status != null) {
+                            status.onStatus("Update available: CleanFrame v" + cfUpdate.versionName
+                                    + " (" + releaseTag + ")");
+                        }
+                        showUpdateDialog(activity, releaseTag, cfUpdate, null, feedback);
+                    } else {
+                        String mnVer = getInstalledVersionName(appCtx, "com.boxhome.launcher");
+                        if (status != null) {
+                            status.onStatus("Up to date (MN TV v" + (mnVer != null ? mnVer : "?")
+                                    + "  •  Latest release: " + releaseTag + ")");
+                        }
+                        if (!silentIfUpToDate) {
+                            if (feedback != null) feedback.show("No new updates — your system is up to date.");
+                            showUpToDateDialog(activity, appCtx, releaseTag, feedback, status);
+                        }
+                    }
+                });
+            } catch (Throwable t) {
+                if (!silentIfUpToDate) {
+                    MAIN.post(() -> {
+                        if (status != null) status.onStatus("Update check failed — try again");
+                        if (feedback != null) feedback.show("Update check failed.");
+                        if (!activity.isFinishing() && !activity.isDestroyed()) {
+                            showErrorDialog(activity, feedback, status);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private static ReleaseEntry parseIfNewer(Context ctx, String appName, String pkg,
+                                             JSONObject obj, String globalNotes) {
+        if (obj == null) return null;
+        int installedCode = getInstalledVersionCode(ctx, pkg);
+        if (installedCode < 0) return null; // App not installed on this TV
+        String installedName = getInstalledVersionName(ctx, pkg);
+        int remoteCode = obj.optInt("versionCode", 0);
+        String remoteName = obj.optString("versionName", "");
+        String apkUrl = obj.optString("apkUrl", "");
+        String sha256 = obj.optString("sha256", "");
+        String notes = obj.optString("changelog", globalNotes);
+        if (remoteCode > installedCode && apkUrl.startsWith("https://")) {
+            return new ReleaseEntry(appName, pkg, installedCode,
+                    installedName != null ? installedName : "?",
+                    remoteCode, remoteName, apkUrl, sha256, notes);
+        }
+        return null;
+    }
+
+    private static void showUpdateDialog(Activity activity, String releaseTag,
+                                         ReleaseEntry primary, ReleaseEntry secondary,
+                                         FeedbackSink feedback) {
+        StringBuilder msg = new StringBuilder();
+        msg.append("New online update found (Release ").append(releaseTag).append(")\n\n");
+        msg.append(primary.appName).append(":  v").append(primary.installedName)
+                .append(" (build ").append(primary.installedCode).append(")")
+                .append("  →  v").append(primary.versionName)
+                .append(" (build ").append(primary.versionCode).append(")");
         if (secondary != null) {
-            msg.append("\n\nAlso available: ").append(secondary.appName)
-                    .append(" v").append(secondary.versionName);
+            msg.append("\n").append(secondary.appName).append(":  v").append(secondary.installedName)
+                    .append("  →  v").append(secondary.versionName);
+        }
+        if (primary.notes != null && !primary.notes.isEmpty()) {
+            msg.append("\n\nWhat's new:\n").append(primary.notes);
         }
 
         AlertDialog.Builder b = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -180,6 +232,41 @@ final class UpdateManager {
             b.setNeutralButton("Update " + secondary.appName, (d, w) -> downloadAndInstall(activity, secondary, feedback));
         }
         b.show();
+    }
+
+    private static void showUpToDateDialog(Activity activity, Context appCtx, String releaseTag,
+                                           FeedbackSink feedback, StatusSink status) {
+        String mnName = getInstalledVersionName(appCtx, "com.boxhome.launcher");
+        int mnCode = getInstalledVersionCode(appCtx, "com.boxhome.launcher");
+        String cfName = getInstalledVersionName(appCtx, "com.cleanframe.tv");
+        int cfCode = getInstalledVersionCode(appCtx, "com.cleanframe.tv");
+
+        StringBuilder msg = new StringBuilder();
+        msg.append("No new updates are available right now.\n\n");
+        msg.append("Installed on this TV:\n");
+        msg.append("• MN TV: v").append(mnName != null ? mnName : "?")
+                .append(" (build ").append(mnCode).append(")\n");
+        if (cfCode >= 0) {
+            msg.append("• CleanFrame: v").append(cfName != null ? cfName : "?")
+                    .append(" (build ").append(cfCode).append(")\n");
+        }
+        msg.append("\nLatest GitHub Release checked: ").append(releaseTag);
+
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("System Up to Date")
+                .setMessage(msg.toString())
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Check Again", (d, w) -> checkNow(activity, false, feedback, status))
+                .show();
+    }
+
+    private static void showErrorDialog(Activity activity, FeedbackSink feedback, StatusSink status) {
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Update Check Failed")
+                .setMessage("Could not reach GitHub Releases right now.\n\nPlease check that your TV is connected to Wi-Fi and try again.")
+                .setPositiveButton("Retry", (d, w) -> checkNow(activity, false, feedback, status))
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private static void downloadAndInstall(Activity activity, ReleaseEntry entry, FeedbackSink feedback) {
