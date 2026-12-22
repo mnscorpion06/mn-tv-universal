@@ -8,7 +8,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -29,6 +31,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.FocusFinder;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -90,6 +93,7 @@ public class MainActivity extends Activity {
     private FrameLayout outerRoot;
     private FrameLayout topBarHost;
     private final TextView[] tabViews = new TextView[4];
+    private final View[] navAnchorViews = new View[4];
     private ImageView wifiBtn;
     private FrameLayout profileBtn;
     private ImageView profileIconView;
@@ -111,13 +115,22 @@ public class MainActivity extends Activity {
     private LinearLayout homeColumn;
     private FrameLayout heroCardView;
     private ImageView heroBackdropImage;
+    private Bitmap heroBackdropBitmap;
     private View heroContentGroup;
     private TextView heroSourcePill;
+    private ImageView heroLogoImage;
     private TextView heroTitle;
-    private TextView heroMeta;
+    private LinearLayout heroMetaRow;
+    private TextView heroYearText;
+    private TextView heroRuntimeText;
+    private TextView heroRatingText;
+    private TextView heroImdbBadge;
+    private TextView heroGenresText;
     private TextView heroSubtitle;
     private TextView heroPlayText;
+    private View heroPlayBtnView;
     private View heroTrailerBtn;
+    private ImageView heroPauseBtn;
     private LinearLayout heroDotsRow;
 
     private View yourAppsSection;
@@ -217,13 +230,36 @@ public class MainActivity extends Activity {
         mainCol.setClipChildren(false);
         mainCol.setClipToPadding(false);
 
-        topBarHost = new FrameLayout(this);
+        topBarHost = new FrameLayout(this) {
+            @Override
+            public View focusSearch(View focused, int direction) {
+                if (direction == View.FOCUS_DOWN) {
+                    View target = findFirstFocusableInActiveTab();
+                    if (target != null) return target;
+                }
+                return super.focusSearch(focused, direction);
+            }
+        };
         topBarHost.setClipChildren(false);
         topBarHost.setClipToPadding(false);
         mainCol.addView(topBarHost, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        contentHost = new FrameLayout(this);
+        contentHost = new FrameLayout(this) {
+            @Override
+            public View focusSearch(View focused, int direction) {
+                if (direction == View.FOCUS_UP) {
+                    View inside = FocusFinder.getInstance().findNextFocus(this, focused, View.FOCUS_UP);
+                    if (inside != null && inside != focused) return inside;
+                    View anchor = (activeTab >= 0 && activeTab < navAnchorViews.length)
+                            ? navAnchorViews[activeTab] : null;
+                    if (anchor != null && anchor.isFocusable() && anchor.getVisibility() == View.VISIBLE) {
+                        return anchor;
+                    }
+                }
+                return super.focusSearch(focused, direction);
+            }
+        };
         contentHost.setClipChildren(false);
         contentHost.setClipToPadding(false);
         mainCol.addView(contentHost, new LinearLayout.LayoutParams(
@@ -260,7 +296,10 @@ public class MainActivity extends Activity {
         applyBackdrop();
 
         topBarHost.removeAllViews();
-        for (int i = 0; i < tabViews.length; i++) tabViews[i] = null;
+        for (int i = 0; i < tabViews.length; i++) {
+            tabViews[i] = null;
+            navAnchorViews[i] = null;
+        }
         wifiBtn = null;
         homeOsDateCardLine = null;
         topBarHost.addView(buildTopBarForStyle(style), new FrameLayout.LayoutParams(
@@ -595,6 +634,7 @@ public class MainActivity extends Activity {
             tLp.setMarginEnd(Math.round(screenW * 0.007f));
             bar.addView(tab, tLp);
             tabViews[i] = tab;
+            navAnchorViews[i] = tab;
         }
 
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -700,6 +740,7 @@ public class MainActivity extends Activity {
             if (i < tabLabels.length - 1) tLp.setMarginEnd(Math.round(screenW * 0.004f));
             pill.addView(tab, tLp);
             tabViews[i] = tab;
+            navAnchorViews[i] = tab;
         }
         FrameLayout.LayoutParams centerLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -805,23 +846,29 @@ public class MainActivity extends Activity {
         lp0.setMarginEnd(gap);
         bar.addView(searchBtn, lp0);
 
-        ImageView customBtn = makeCircleIconButton(R.drawable.ic_sparkle, iconSz, 0x00000000);
-        customBtn.setOnClickListener(v -> selectTab(activeTab == TAB_SETTINGS ? TAB_HOME : TAB_SETTINGS, true));
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(iconSz, iconSz);
-        lp1.setMarginEnd(gap);
-        bar.addView(customBtn, lp1);
+        ImageView homeBtn = makeZenNavIconButton(R.drawable.ic_avatar_tv, iconSz, TAB_HOME);
+        LinearLayout.LayoutParams lpHome = new LinearLayout.LayoutParams(iconSz, iconSz);
+        lpHome.setMarginEnd(gap);
+        bar.addView(homeBtn, lpHome);
+        navAnchorViews[TAB_HOME] = homeBtn;
 
-        ImageView appsBtn = makeCircleIconButton(R.drawable.ic_grid, iconSz, 0x00000000);
-        appsBtn.setOnClickListener(v -> selectTab(activeTab == TAB_APPS ? TAB_HOME : TAB_APPS, true));
+        ImageView appsBtn = makeZenNavIconButton(R.drawable.ic_grid, iconSz, TAB_APPS);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(iconSz, iconSz);
         lp2.setMarginEnd(gap);
         bar.addView(appsBtn, lp2);
+        navAnchorViews[TAB_APPS] = appsBtn;
 
-        ImageView libBtn = makeCircleIconButton(R.drawable.ic_avatar_film, iconSz, 0x00000000);
-        libBtn.setOnClickListener(v -> selectTab(activeTab == TAB_LIBRARY ? TAB_HOME : TAB_LIBRARY, true));
+        ImageView libBtn = makeZenNavIconButton(R.drawable.ic_avatar_film, iconSz, TAB_LIBRARY);
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(iconSz, iconSz);
         lp3.setMarginEnd(gap);
         bar.addView(libBtn, lp3);
+        navAnchorViews[TAB_LIBRARY] = libBtn;
+
+        ImageView customBtn = makeZenNavIconButton(R.drawable.ic_sparkle, iconSz, TAB_SETTINGS);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(iconSz, iconSz);
+        lp1.setMarginEnd(gap);
+        bar.addView(customBtn, lp1);
+        navAnchorViews[TAB_SETTINGS] = customBtn;
 
         ImageView devBtn = makeCircleIconButton(R.drawable.ic_settings, iconSz, 0x00000000);
         devBtn.setOnClickListener(v -> showDeviceSettingsDialog());
@@ -833,8 +880,30 @@ public class MainActivity extends Activity {
         return bar;
     }
 
+    private ImageView makeZenNavIconButton(int iconRes, int sizePx, int tabIdx) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        int pad = Math.round(sizePx * 0.24f);
+        iv.setPadding(pad, pad, pad, pad);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setFocusable(true);
+        iv.setFocusableInTouchMode(true);
+        styleCircleIcon(iv, tabIdx == activeTab ? 0x44FFFFFF : 0x00000000, false);
+        iv.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && tabIdx != activeTab) {
+                selectTab(tabIdx, false);
+            }
+            styleCircleIcon(iv, tabIdx == activeTab ? 0x44FFFFFF : 0x00000000, hasFocus);
+            animateFocusScale(v, hasFocus, 1.12f);
+            if (hasFocus) ambientGlow.animateToColor(0xFF3E6AE1);
+        });
+        iv.setOnClickListener(v -> selectTab(tabIdx, true));
+        return iv;
+    }
+
     private TextView makeNavTab(int tabIdx, String label, boolean glassPillStyle) {
         TextView tab = new TextView(this);
+        tab.setId(View.generateViewId());
         tab.setText(label);
         tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * (glassPillStyle ? 0.0195f : 0.021f));
@@ -844,8 +913,12 @@ public class MainActivity extends Activity {
         tab.setPadding(hPad, vPad, hPad, vPad);
         tab.setFocusable(true);
         tab.setFocusableInTouchMode(true);
-        tab.setOnClickListener(v -> selectTab(tabIdx, false));
+        // Pressing OK on a tab enters that section's content directly; navigating Left/Right switches live on focus!
+        tab.setOnClickListener(v -> selectTab(tabIdx, true));
         tab.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && tabIdx != activeTab) {
+                selectTab(tabIdx, false);
+            }
             styleTab(tab, tabIdx == activeTab, hasFocus, glassPillStyle);
             animateFocusScale(v, hasFocus, 1.06f);
             if (hasFocus) {
@@ -854,6 +927,28 @@ public class MainActivity extends Activity {
             }
         });
         return tab;
+    }
+
+    private View findFirstFocusableInActiveTab() {
+        if (activeTab == TAB_HOME) {
+            if (heroPlayBtnView != null && heroPlayBtnView.getVisibility() == View.VISIBLE) {
+                return heroPlayBtnView;
+            }
+            if (yourAppsRv != null) {
+                RecyclerView.ViewHolder vh = yourAppsRv.findViewHolderForAdapterPosition(0);
+                if (vh != null && vh.itemView != null) return vh.itemView;
+                return yourAppsRv;
+            }
+        } else if (activeTab == TAB_APPS && allAppsGridRv != null) {
+            RecyclerView.ViewHolder vh = allAppsGridRv.findViewHolderForAdapterPosition(0);
+            if (vh != null && vh.itemView != null) return vh.itemView;
+            return allAppsGridRv;
+        } else if (activeTab == TAB_LIBRARY && libraryTabView != null) {
+            return FocusFinder.getInstance().findNextFocus(libraryTabView, null, View.FOCUS_DOWN);
+        } else if (activeTab == TAB_SETTINGS && settingsTabView != null) {
+            return FocusFinder.getInstance().findNextFocus(settingsTabView, null, View.FOCUS_DOWN);
+        }
+        return null;
     }
 
     private FrameLayout buildProfileButton(int avatarSize) {
@@ -973,6 +1068,10 @@ public class MainActivity extends Activity {
         boolean glass = LauncherPrefs.STYLE_HOMEOS.equals(LauncherPrefs.getLauncherStyle(this));
         for (int i = 0; i < tabViews.length; i++) {
             if (tabViews[i] != null) styleTab(tabViews[i], i == activeTab, tabViews[i].hasFocus(), glass);
+            else if (navAnchorViews[i] != null) {
+                styleCircleIcon(navAnchorViews[i], i == activeTab ? 0x44FFFFFF : 0x00000000,
+                        navAnchorViews[i].hasFocus());
+            }
         }
 
         View targetView = (tab == TAB_HOME) ? homeScrollView
@@ -986,10 +1085,11 @@ public class MainActivity extends Activity {
         settingsTabView.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
 
         if (changed && targetView != null) {
+            targetView.animate().cancel();
             targetView.setAlpha(0f);
-            targetView.setTranslationY(screenH * 0.016f);
+            targetView.setTranslationY(screenH * 0.010f);
             targetView.animate().alpha(1f).translationY(0f)
-                    .setDuration(200).setInterpolator(smoothOut).start();
+                    .setDuration(140).setInterpolator(smoothOut).start();
         }
         if (tab == TAB_HOME && homeScrollView != null) {
             homeScrollView.smoothScrollTo(0, 0);
@@ -1028,18 +1128,33 @@ public class MainActivity extends Activity {
         homeColumn.setClipToPadding(false);
 
         int hPad = LauncherPrefs.STYLE_ZEN.equals(style) ? Math.round(screenW * 0.045f) : outerPad;
-        homeColumn.setPadding(hPad, Math.round(screenH * 0.005f), hPad, Math.round(screenH * 0.055f));
+        boolean fullBleedCinemaHero = LauncherPrefs.STYLE_CINEMA.equals(style)
+                && LauncherPrefs.showHeroSuggestions(this);
+        homeColumn.setPadding(
+                fullBleedCinemaHero ? 0 : hPad,
+                fullBleedCinemaHero ? 0 : Math.round(screenH * 0.005f),
+                fullBleedCinemaHero ? 0 : hPad,
+                Math.round(screenH * 0.055f));
 
         // Reset style-specific view references
         heroCardView = null;
         heroBackdropImage = null;
+        heroBackdropBitmap = null;
         heroContentGroup = null;
         heroSourcePill = null;
+        heroLogoImage = null;
         heroTitle = null;
-        heroMeta = null;
+        heroMetaRow = null;
+        heroYearText = null;
+        heroRuntimeText = null;
+        heroRatingText = null;
+        heroImdbBadge = null;
+        heroGenresText = null;
         heroSubtitle = null;
         heroPlayText = null;
+        heroPlayBtnView = null;
         heroTrailerBtn = null;
+        heroPauseBtn = null;
         heroDotsRow = null;
         homeOsGreetingTitle = null;
         homeOsDateUpper = null;
@@ -1050,6 +1165,7 @@ public class MainActivity extends Activity {
         zenTrackContainer = null;
 
         int contentW = screenW - 2 * hPad;
+        LinearLayout bodyParent = homeColumn;
 
         if (LauncherPrefs.STYLE_HOMEOS.equals(style)) {
             buildHomeOsHeroSection(homeColumn);
@@ -1058,17 +1174,27 @@ public class MainActivity extends Activity {
             buildZenHeroAndDockSection(homeColumn, contentW);
         } else {
             buildCinemaHeroSection(homeColumn);
-            buildYourAppsSection(homeColumn, contentW, style);
+            if (fullBleedCinemaHero) {
+                LinearLayout paddedBody = new LinearLayout(this);
+                paddedBody.setOrientation(LinearLayout.VERTICAL);
+                paddedBody.setClipChildren(false);
+                paddedBody.setClipToPadding(false);
+                paddedBody.setPadding(hPad, 0, hPad, 0);
+                homeColumn.addView(paddedBody, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                bodyParent = paddedBody;
+            }
+            buildYourAppsSection(bodyParent, contentW, style);
         }
 
         // Featured Suggestions Row (respects user toggle to add/remove suggestions!)
-        buildFeaturedSuggestionsSection(homeColumn, contentW);
+        buildFeaturedSuggestionsSection(bodyParent, contentW);
 
         // Continue Watching Row (strictly hidden when zero unfinished videos exist!)
-        buildContinueWatchingSection(homeColumn, contentW);
+        buildContinueWatchingSection(bodyParent, contentW);
 
         // Online System Updates Footer Button (visible below Home in all styles!)
-        buildHomeUpdateFooterSection(homeColumn);
+        buildHomeUpdateFooterSection(bodyParent);
 
         scroll.addView(homeColumn, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1131,69 +1257,64 @@ public class MainActivity extends Activity {
             return;
         }
 
-        int heroH = Math.round(screenH * 0.355f);
-        float heroRadius = screenH * 0.022f;
+        // Full-bleed edge-to-edge cinema stage matching the atmospheric reference banner!
+        int heroH = Math.round(screenH * 0.495f);
 
         heroCardView = new FrameLayout(this);
-        heroCardView.setBackground(new HeroBackdropDrawable(heroRadius));
-        heroCardView.setClipToOutline(true);
-        heroCardView.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override
-            public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), heroRadius);
-            }
-        });
+        heroCardView.setClipChildren(false);
+        heroCardView.setClipToPadding(false);
+
+        // Strictly clipped backdrop layer so the HD movie artwork NEVER bleeds behind Your apps!
+        FrameLayout backdropClip = new FrameLayout(this);
+        backdropClip.setBackground(new HeroBackdropDrawable(0f));
+        backdropClip.setClipChildren(true);
+        backdropClip.setClipToPadding(true);
+        backdropClip.setClipToOutline(true);
+        backdropClip.setOutlineProvider(android.view.ViewOutlineProvider.BOUNDS);
 
         heroBackdropImage = new ImageView(this);
-        heroBackdropImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroBackdropImage.setScaleType(ImageView.ScaleType.MATRIX);
         heroBackdropImage.setAlpha(0f);
-        heroCardView.addView(heroBackdropImage, new FrameLayout.LayoutParams(
+        heroBackdropImage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) ->
+                applyHeroBackdropMatrix(heroBackdropBitmap));
+        backdropClip.addView(heroBackdropImage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        View scrim = new View(this);
-        scrim.setBackground(new GradientDrawable(
+        // Gentle left readability gradient — keeps right 65% of the HD movie picture vivid & crisp!
+        View leftScrim = new View(this);
+        leftScrim.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xF20A0F1E, 0xCC0B1224, 0x520D162C, 0x160D162C}));
-        heroCardView.addView(scrim, new FrameLayout.LayoutParams(
+                new int[]{0xE00A0F1A, 0xA60B111E, 0x300B111E, 0x00000000}));
+        backdropClip.addView(leftScrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Seamless bottom feather fade melting smoothly into the dark canvas below (zero bleed, zero hard seam!)
         View bottomVignette = new View(this);
         bottomVignette.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00000000, 0x00000000, 0x66080C17}));
-        heroCardView.addView(bottomVignette, new FrameLayout.LayoutParams(
+                new int[]{0x380A0F1A, 0x00000000, 0x00000000, 0x990A0F1A, 0xFF0A0F1A}));
+        backdropClip.addView(bottomVignette, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        View heroBorder = new View(this);
-        GradientDrawable heroBorderBg = new GradientDrawable();
-        heroBorderBg.setColor(Color.TRANSPARENT);
-        heroBorderBg.setCornerRadius(heroRadius);
-        heroBorderBg.setStroke(Math.max(2, Math.round(screenH * 0.0018f)), 0x2EFFFFFF);
-        heroBorder.setBackground(heroBorderBg);
-        heroCardView.addView(heroBorder, new FrameLayout.LayoutParams(
+        heroCardView.addView(backdropClip, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout heroText = new LinearLayout(this);
         heroContentGroup = heroText;
         heroText.setOrientation(LinearLayout.VERTICAL);
-        heroText.setGravity(Gravity.CENTER_VERTICAL);
+        heroText.setGravity(Gravity.BOTTOM);
         heroText.setClipChildren(false);
         heroText.setClipToPadding(false);
-        int heroPadX = Math.round(screenW * 0.028f);
-        heroText.setPadding(heroPadX, Math.round(screenH * 0.020f), heroPadX, Math.round(screenH * 0.020f));
+        heroText.setPadding(outerPad, Math.round(screenH * 0.018f), outerPad, Math.round(screenH * 0.026f));
 
-        LinearLayout topHeroRow = new LinearLayout(this);
-        topHeroRow.setOrientation(LinearLayout.HORIZONTAL);
-        topHeroRow.setGravity(Gravity.CENTER_VERTICAL);
-        topHeroRow.setClipChildren(false);
-
+        // Subtle source switcher pill at top-left of cinema stage
         heroSourcePill = new TextView(this);
         heroSourcePill.setText("★ Trending · Movies  ▾");
-        heroSourcePill.setTextColor(0xFFF0F5FF);
+        heroSourcePill.setTextColor(0xE8F0F5FF);
         heroSourcePill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        heroSourcePill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0165f);
-        heroSourcePill.setPadding(Math.round(screenW * 0.012f), Math.round(screenH * 0.006f),
-                Math.round(screenW * 0.012f), Math.round(screenH * 0.006f));
+        heroSourcePill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0155f);
+        heroSourcePill.setPadding(Math.round(screenW * 0.011f), Math.round(screenH * 0.0055f),
+                Math.round(screenW * 0.011f), Math.round(screenH * 0.0055f));
         heroSourcePill.setFocusable(true);
         heroSourcePill.setFocusableInTouchMode(true);
         styleHeroSourcePill(heroSourcePill, false);
@@ -1207,100 +1328,199 @@ public class MainActivity extends Activity {
             }
         });
         heroSourcePill.setOnClickListener(v -> showHighlightSourcePicker());
-        topHeroRow.addView(heroSourcePill);
+        LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srcLp.bottomMargin = Math.round(screenH * 0.018f);
+        heroText.addView(heroSourcePill, srcLp);
 
-        topHeroRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-
-        heroDotsRow = new LinearLayout(this);
-        heroDotsRow.setOrientation(LinearLayout.HORIZONTAL);
-        heroDotsRow.setGravity(Gravity.CENTER_VERTICAL);
-        topHeroRow.addView(heroDotsRow);
-
-        LinearLayout.LayoutParams thrLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        thrLp.bottomMargin = Math.round(screenH * 0.012f);
-        heroText.addView(topHeroRow, thrLp);
+        // Official transparent movie title logo PNG (e.g., Dune logo!) with bold text fallback
+        heroLogoImage = new ImageView(this);
+        heroLogoImage.setScaleType(ImageView.ScaleType.FIT_START);
+        heroLogoImage.setAdjustViewBounds(true);
+        heroLogoImage.setVisibility(View.GONE);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
+                Math.round(screenW * 0.34f), Math.round(screenH * 0.125f));
+        logoLp.bottomMargin = Math.round(screenH * 0.014f);
+        heroText.addView(heroLogoImage, logoLp);
 
         heroTitle = new TextView(this);
         heroTitle.setText("Evening Highlights");
         heroTitle.setTextColor(Color.WHITE);
         heroTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        heroTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.049f);
+        heroTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.056f);
+        heroTitle.setShadowLayer(12f, 0f, 3f, 0x99000000);
         heroTitle.setMaxLines(1);
         heroTitle.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                Math.round(screenW * 0.56f), ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.bottomMargin = Math.round(screenH * 0.005f);
+                Math.round(screenW * 0.48f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = Math.round(screenH * 0.010f);
         heroText.addView(heroTitle, titleLp);
 
-        heroMeta = new TextView(this);
-        heroMeta.setTextColor(0xFF93B8FF);
-        heroMeta.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        heroMeta.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0175f);
-        heroMeta.setSingleLine(true);
-        heroMeta.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
-                Math.round(screenW * 0.54f), ViewGroup.LayoutParams.WRAP_CONTENT);
-        metaLp.bottomMargin = Math.round(screenH * 0.007f);
-        heroText.addView(heroMeta, metaLp);
+        // Authentic metadata row: 2021   155 min   8.0 [IMDb]   Action, Adventure, Drama
+        heroMetaRow = new LinearLayout(this);
+        heroMetaRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroMetaRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        int metaGap = Math.round(screenW * 0.012f);
+
+        heroYearText = makeHeroMetaLabel(true);
+        LinearLayout.LayoutParams yLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        yLp.setMarginEnd(metaGap);
+        heroMetaRow.addView(heroYearText, yLp);
+
+        heroRuntimeText = makeHeroMetaLabel(true);
+        LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rtLp.setMarginEnd(metaGap);
+        heroMetaRow.addView(heroRuntimeText, rtLp);
+
+        heroRatingText = makeHeroMetaLabel(true);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.setMarginEnd(Math.round(screenW * 0.005f));
+        heroMetaRow.addView(heroRatingText, rLp);
+
+        heroImdbBadge = new TextView(this);
+        heroImdbBadge.setText("IMDb");
+        heroImdbBadge.setTextColor(0xFF0A0C10);
+        heroImdbBadge.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        heroImdbBadge.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0145f);
+        int imPadX = Math.round(screenW * 0.0055f);
+        int imPadY = Math.round(screenH * 0.0022f);
+        heroImdbBadge.setPadding(imPadX, imPadY, imPadX, imPadY);
+        GradientDrawable imdbBg = new GradientDrawable();
+        imdbBg.setColor(0xFFF5C518);
+        imdbBg.setCornerRadius(screenH * 0.0045f);
+        heroImdbBadge.setBackground(imdbBg);
+        LinearLayout.LayoutParams imLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        imLp.setMarginEnd(metaGap);
+        heroMetaRow.addView(heroImdbBadge, imLp);
+
+        heroGenresText = makeHeroMetaLabel(false);
+        heroGenresText.setSingleLine(true);
+        heroGenresText.setEllipsize(TextUtils.TruncateAt.END);
+        heroMetaRow.addView(heroGenresText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams metaRowLp = new LinearLayout.LayoutParams(
+                Math.round(screenW * 0.56f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaRowLp.bottomMargin = Math.round(screenH * 0.012f);
+        heroText.addView(heroMetaRow, metaRowLp);
 
         heroSubtitle = new TextView(this);
         heroSubtitle.setText("Loading live highlights...");
-        heroSubtitle.setTextColor(0xFFD0D9EC);
+        heroSubtitle.setTextColor(0xE8E6EEF8);
         heroSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
-        heroSubtitle.setLineSpacing(0f, 1.16f);
-        heroSubtitle.setMaxLines(2);
+        heroSubtitle.setLineSpacing(0f, 1.24f);
+        heroSubtitle.setMaxLines(3);
         heroSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        heroSubtitle.setShadowLayer(6f, 0f, 1f, 0x80000000);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                Math.round(screenW * 0.50f), ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.bottomMargin = Math.round(screenH * 0.018f);
+                Math.round(screenW * 0.43f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.bottomMargin = Math.round(screenH * 0.022f);
         heroText.addView(heroSubtitle, subLp);
 
+        // Bottom Controls Bar: Left (Golden Watch + Info circle + Clapperboard circle) | Right (< --- > ||)
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER_VERTICAL);
         btnRow.setClipChildren(false);
         btnRow.setClipToPadding(false);
 
-        View heroPlayBtn = makeHeroPlayButton();
+        heroPlayBtnView = makeHeroPlayButton();
         LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        playLp.setMarginEnd(Math.round(screenW * 0.009f));
-        btnRow.addView(heroPlayBtn, playLp);
+        playLp.setMarginEnd(Math.round(screenW * 0.010f));
+        btnRow.addView(heroPlayBtnView, playLp);
 
-        heroTrailerBtn = makeOutlinePillButton("Trailer", true);
-        heroTrailerBtn.setOnClickListener(v -> playCurrentHighlightTrailer());
-        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        trLp.setMarginEnd(Math.round(screenW * 0.009f));
-        btnRow.addView(heroTrailerBtn, trLp);
+        int actionCircleSz = Math.round(screenH * 0.056f);
+        ImageView infoCircleBtn = makeHeroNavArrow(R.drawable.ic_hero_info, actionCircleSz);
+        infoCircleBtn.setOnClickListener(v -> showHighlightDetailDialog());
+        LinearLayout.LayoutParams infLp = new LinearLayout.LayoutParams(actionCircleSz, actionCircleSz);
+        infLp.setMarginEnd(Math.round(screenW * 0.008f));
+        btnRow.addView(infoCircleBtn, infLp);
 
-        View infoBtn = makeOutlinePillButton("More info", true);
-        infoBtn.setOnClickListener(v -> showHighlightDetailDialog());
-        LinearLayout.LayoutParams infLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        infLp.setMarginEnd(Math.round(screenW * 0.014f));
-        btnRow.addView(infoBtn, infLp);
+        ImageView trailerCircleBtn = makeHeroNavArrow(R.drawable.ic_clapperboard, actionCircleSz);
+        trailerCircleBtn.setOnClickListener(v -> playCurrentHighlightTrailer());
+        heroTrailerBtn = trailerCircleBtn;
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(actionCircleSz, actionCircleSz);
+        trLp.setMarginEnd(Math.round(screenW * 0.010f));
+        btnRow.addView(trailerCircleBtn, trLp);
+
+        // Push carousel indicators & controls smoothly to the bottom-right corner
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
         int navBtnSz = Math.round(screenH * 0.044f);
         ImageView prevBtn = makeHeroNavArrow(R.drawable.ic_chevron_left, navBtnSz);
         prevBtn.setOnClickListener(v -> stepHighlight(-1, true));
         LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(navBtnSz, navBtnSz);
-        prevLp.setMarginEnd(Math.round(screenW * 0.006f));
+        prevLp.setMarginEnd(Math.round(screenW * 0.008f));
         btnRow.addView(prevBtn, prevLp);
+
+        heroDotsRow = new LinearLayout(this);
+        heroDotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        heroDotsRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dotsLp.setMarginEnd(Math.round(screenW * 0.008f));
+        btnRow.addView(heroDotsRow, dotsLp);
 
         ImageView nextBtn = makeHeroNavArrow(R.drawable.ic_chevron_right, navBtnSz);
         nextBtn.setOnClickListener(v -> stepHighlight(1, true));
-        btnRow.addView(nextBtn, new LinearLayout.LayoutParams(navBtnSz, navBtnSz));
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(navBtnSz, navBtnSz);
+        nextLp.setMarginEnd(Math.round(screenW * 0.007f));
+        btnRow.addView(nextBtn, nextLp);
 
-        heroText.addView(btnRow);
+        heroPauseBtn = makeHeroNavArrow(
+                HighlightsRepository.isAutoRotate(this) ? R.drawable.ic_pause : R.drawable.ic_play, navBtnSz);
+        heroPauseBtn.setOnClickListener(v -> {
+            boolean next = !HighlightsRepository.isAutoRotate(this);
+            HighlightsRepository.setAutoRotate(this, next);
+            heroPauseBtn.setImageResource(next ? R.drawable.ic_pause : R.drawable.ic_play);
+            refreshSettingsSummary();
+            showFeedback(next ? "Highlight slideshow resumed" : "Highlight slideshow paused");
+        });
+        btnRow.addView(heroPauseBtn, new LinearLayout.LayoutParams(navBtnSz, navBtnSz));
+
+        heroText.addView(btnRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         heroCardView.addView(heroText, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, heroH);
-        heroLp.bottomMargin = Math.round(screenH * 0.022f);
+        heroLp.bottomMargin = Math.round(screenH * 0.012f);
         parent.addView(heroCardView, heroLp);
+    }
+
+    private TextView makeHeroMetaLabel(boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setTextColor(bold ? Color.WHITE : 0xFFDDE6F2);
+        tv.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif",
+                bold ? Typeface.BOLD : Typeface.NORMAL));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
+        tv.setShadowLayer(6f, 0f, 1f, 0x80000000);
+        return tv;
+    }
+
+    private void applyHeroBackdropMatrix(Bitmap bmp) {
+        if (heroBackdropImage == null || bmp == null || bmp.isRecycled()) return;
+        int vw = heroBackdropImage.getWidth();
+        int vh = heroBackdropImage.getHeight();
+        int bw = bmp.getWidth();
+        int bh = bmp.getHeight();
+        if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return;
+
+        float scale = Math.max((float) vw / bw, (float) vh / bh);
+        float dx = (vw - bw * scale) * 0.5f;
+        // Top-weighted crop (18% from top) preserves character heads & eyes cleanly!
+        float dy = (vh - bh * scale) * 0.18f;
+        Matrix m = new Matrix();
+        m.setScale(scale, scale);
+        m.postTranslate(dx, dy);
+        heroBackdropImage.setImageMatrix(m);
     }
 
     // --- HOMEOS EDITORIAL HERO (Pic 1: Nordic Vista + Huge "Good morning." Greeting!) ---
@@ -1709,38 +1929,47 @@ public class MainActivity extends Activity {
         LinearLayout btn = new LinearLayout(this);
         btn.setOrientation(LinearLayout.HORIZONTAL);
         btn.setGravity(Gravity.CENTER);
-        int hPad = Math.round(screenW * 0.017f);
-        int vPad = Math.round(screenH * 0.011f);
+        int hPad = Math.round(screenW * 0.022f);
+        int vPad = Math.round(screenH * 0.013f);
         btn.setPadding(hPad, vPad, hPad, vPad);
         btn.setFocusable(true);
         btn.setFocusableInTouchMode(true);
 
         ImageView tri = new ImageView(this);
         tri.setImageResource(R.drawable.ic_play);
+        tri.setColorFilter(0xFF141414);
         int iconSz = Math.round(screenH * 0.019f);
         LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(iconSz, iconSz);
-        iLp.setMarginEnd(Math.round(screenW * 0.005f));
+        iLp.setMarginEnd(Math.round(screenW * 0.006f));
         btn.addView(tri, iLp);
 
         heroPlayText = new TextView(this);
-        heroPlayText.setText("Play");
-        heroPlayText.setTextColor(0xFF0A101E);
+        heroPlayText.setText("Watch");
+        heroPlayText.setTextColor(0xFF141414);
         heroPlayText.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        heroPlayText.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.020f);
+        heroPlayText.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0205f);
         btn.addView(heroPlayText);
 
-        stylePlayButton(btn, false);
+        styleWatchButton(btn, false);
         btn.setOnFocusChangeListener((v, hasFocus) -> {
             heroFocused = hasFocus;
-            stylePlayButton(btn, hasFocus);
+            styleWatchButton(btn, hasFocus);
             animateFocusScale(v, hasFocus, 1.08f);
             if (hasFocus) {
-                ambientGlow.animateToColor(0xFF4F8BFF);
+                ambientGlow.animateToColor(0xFF7D6538);
                 smoothScrollHomeTo(heroCardView);
             }
         });
         btn.setOnClickListener(v -> playCurrentHighlight());
         return btn;
+    }
+
+    private void styleWatchButton(View v, boolean focused) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(screenH * 0.05f);
+        d.setColor(focused ? 0xFFFFE19C : 0xFFF7CF79);
+        if (focused) d.setStroke(Math.max(2, Math.round(screenH * 0.0036f)), Color.WHITE);
+        v.setBackground(d);
     }
 
     private void stylePlayButton(View v, boolean focused) {
@@ -1814,9 +2043,9 @@ public class MainActivity extends Activity {
     private void styleHeroArrow(View v, boolean focused) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
-        d.setColor(focused ? 0x66FFFFFF : 0x3010182B);
-        d.setStroke(Math.max(2, Math.round(screenH * (focused ? 0.0032f : 0.0016f))),
-                focused ? Color.WHITE : 0x55FFFFFF);
+        d.setColor(focused ? 0x66FFFFFF : 0x681A2434);
+        d.setStroke(Math.max(2, Math.round(screenH * (focused ? 0.0034f : 0.0016f))),
+                focused ? Color.WHITE : 0x3CFFFFFF);
         v.setBackground(d);
     }
 
@@ -1901,25 +2130,50 @@ public class MainActivity extends Activity {
         Runnable applyText = () -> {
             heroSourcePill.setText("★ " + h.badge + "  ▾");
             heroTitle.setText(h.title);
-            if (h.metaLine != null && !h.metaLine.isEmpty()) {
-                heroMeta.setVisibility(View.VISIBLE);
-                heroMeta.setText(h.metaLine);
-            } else {
-                heroMeta.setVisibility(View.GONE);
+            heroTitle.setVisibility(View.VISIBLE);
+            if (heroLogoImage != null) {
+                heroLogoImage.setImageDrawable(null);
+                heroLogoImage.setVisibility(View.GONE);
+            }
+
+            if (heroMetaRow != null) {
+                boolean hasYear = h.year != null && !h.year.isEmpty();
+                boolean hasRun = h.runtime != null && !h.runtime.isEmpty();
+                boolean hasRate = h.imdbRating != null && !h.imdbRating.isEmpty();
+                boolean hasGen = h.genresLine != null && !h.genresLine.isEmpty();
+
+                heroYearText.setVisibility(hasYear ? View.VISIBLE : View.GONE);
+                heroYearText.setText(hasYear ? h.year : "");
+                heroRuntimeText.setVisibility(hasRun ? View.VISIBLE : View.GONE);
+                heroRuntimeText.setText(hasRun ? h.runtime : "");
+                heroRatingText.setVisibility(hasRate ? View.VISIBLE : View.GONE);
+                heroRatingText.setText(hasRate ? h.imdbRating : "");
+                heroImdbBadge.setVisibility(hasRate ? View.VISIBLE : View.GONE);
+                heroGenresText.setVisibility(hasGen ? View.VISIBLE : View.GONE);
+                heroGenresText.setText(hasGen ? h.genresLine : "");
+
+                heroMetaRow.setVisibility((hasYear || hasRun || hasRate || hasGen)
+                        ? View.VISIBLE : View.GONE);
             }
             heroSubtitle.setText(h.description);
 
             String selectedSrc = HighlightsRepository.getSelectedSource(this);
             if (HighlightsRepository.SRC_SMARTTUBE_TRAILERS.equals(selectedSrc)) {
-                heroPlayText.setText("Watch Trailer");
-                heroTrailerBtn.setVisibility(View.GONE);
+                heroPlayText.setText("Trailer");
+                if (heroTrailerBtn != null) heroTrailerBtn.setVisibility(View.GONE);
             } else if ("continue".equals(h.type)) {
                 heroPlayText.setText("Resume");
-                heroTrailerBtn.setVisibility(View.GONE);
+                if (heroTrailerBtn != null) heroTrailerBtn.setVisibility(View.GONE);
             } else {
-                heroPlayText.setText("Play");
-                heroTrailerBtn.setVisibility((h.trailerYtId != null && !h.trailerYtId.isEmpty())
-                        ? View.VISIBLE : View.GONE);
+                heroPlayText.setText("Watch");
+                if (heroTrailerBtn != null) {
+                    heroTrailerBtn.setVisibility((h.trailerYtId != null && !h.trailerYtId.isEmpty())
+                            ? View.VISIBLE : View.GONE);
+                }
+            }
+            if (heroPauseBtn != null) {
+                heroPauseBtn.setImageResource(
+                        HighlightsRepository.isAutoRotate(this) ? R.drawable.ic_pause : R.drawable.ic_play);
             }
             rebuildHeroDots();
         };
@@ -1936,25 +2190,43 @@ public class MainActivity extends Activity {
         }
 
         final String loadId = h.id;
+
+        // Load official transparent movie title logo PNG (falls back cleanly to bold title text)
+        if (heroLogoImage != null && h.logoUrl != null && !h.logoUrl.isEmpty()) {
+            ImageLoader.loadFileOrUrl(null, h.logoUrl, null, 720, 220, logoBmp -> {
+                if (heroLogoImage == null || highlights.isEmpty()
+                        || !loadId.equals(highlights.get(highlightIndex).id)) return;
+                if (logoBmp != null) {
+                    heroLogoImage.setImageBitmap(logoBmp);
+                    heroLogoImage.setVisibility(View.VISIBLE);
+                    heroTitle.setVisibility(View.GONE);
+                }
+            });
+        }
+
+        // Load crisp full-HD 1920px hero backdrop with top-weighted framing (never crops heads!)
         boolean hasImg = (h.thumbPath != null && !h.thumbPath.isEmpty())
                 || (h.backgroundUrl != null && !h.backgroundUrl.isEmpty())
                 || (h.posterUrl != null && !h.posterUrl.isEmpty());
         if (heroBackdropImage != null && hasImg) {
-            ImageLoader.loadFileOrUrl(h.thumbPath, h.backgroundUrl, h.posterUrl, 960, 540, bmp -> {
+            ImageLoader.loadFileOrUrl(h.thumbPath, h.backgroundUrl, h.posterUrl,
+                    screenW, Math.round(screenH * 0.65f), bmp -> {
                 if (heroBackdropImage == null || highlights.isEmpty()
                         || !loadId.equals(highlights.get(highlightIndex).id)) return;
                 if (bmp != null) {
+                    heroBackdropBitmap = bmp;
                     heroBackdropImage.setImageBitmap(bmp);
+                    applyHeroBackdropMatrix(bmp);
                     heroBackdropImage.setAlpha(0f);
-                    heroBackdropImage.setScaleX(1.04f);
-                    heroBackdropImage.setScaleY(1.04f);
-                    heroBackdropImage.animate().alpha(1.0f).scaleX(1.0f).scaleY(1.0f)
-                            .setDuration(380).setInterpolator(smoothOut).start();
+                    heroBackdropImage.animate().alpha(1.0f)
+                            .setDuration(360).setInterpolator(smoothOut).start();
                 } else {
+                    heroBackdropBitmap = null;
                     heroBackdropImage.animate().alpha(0f).setDuration(200).start();
                 }
             });
         } else if (heroBackdropImage != null) {
+            heroBackdropBitmap = null;
             heroBackdropImage.animate().alpha(0f).setDuration(200).start();
         }
     }
@@ -1964,19 +2236,21 @@ public class MainActivity extends Activity {
         heroDotsRow.removeAllViews();
         int count = Math.min(highlights.size(), 10);
         if (count <= 1) return;
-        int dotH = Math.max(5, Math.round(screenH * 0.007f));
-        int gap = Math.round(screenW * 0.004f);
+        int barH = Math.max(4, Math.round(screenH * 0.0052f));
+        int activeW = Math.round(screenW * 0.020f);
+        int idleW = Math.round(screenW * 0.011f);
+        int gap = Math.round(screenW * 0.0035f);
         for (int i = 0; i < count; i++) {
             boolean active = (i == (highlightIndex % count));
-            View dot = new View(this);
+            View bar = new View(this);
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dotH);
-            bg.setColor(active ? 0xFFFFFFFF : 0x55FFFFFF);
-            dot.setBackground(bg);
+            bg.setCornerRadius(barH);
+            bg.setColor(active ? 0xFFFFFFFF : 0x52FFFFFF);
+            bar.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    active ? dotH * 3 : dotH, dotH);
-            lp.setMarginStart(gap);
-            heroDotsRow.addView(dot, lp);
+                    active ? activeW : idleW, barH);
+            if (i > 0) lp.setMarginStart(gap);
+            heroDotsRow.addView(bar, lp);
         }
     }
 
@@ -2184,14 +2458,29 @@ public class MainActivity extends Activity {
         styleCwChip(chip, filterKey.equals(selectedCwFilter), false);
 
         chip.setOnFocusChangeListener((v, hasFocus) -> {
-            styleCwChip(chip, filterKey.equals(selectedCwFilter), hasFocus);
+            if (hasFocus && !filterKey.equals(selectedCwFilter)) {
+                selectedCwFilter = filterKey;
+                List<ContinueWatchingStore.Item> filtered =
+                        ContinueWatchingStore.getForPackage(this, selectedCwFilter);
+                cwCountLabel.setText(filtered.size()
+                        + (filtered.size() == 1 ? " video in progress" : " videos in progress"));
+                continueAdapter.setItems(filtered);
+                for (int i = 0; i < cwFilterBar.getChildCount(); i++) {
+                    View c = cwFilterBar.getChildAt(i);
+                    if (c instanceof TextView) {
+                        Object tag = c.getTag();
+                        styleCwChip((TextView) c, selectedCwFilter.equals(tag), c == v);
+                    }
+                }
+            } else {
+                styleCwChip(chip, filterKey.equals(selectedCwFilter), hasFocus);
+            }
             animateFocusScale(v, hasFocus, 1.07f);
             if (hasFocus) smoothScrollHomeTo(cwSectionContainer);
         });
         chip.setOnClickListener(v -> {
             selectedCwFilter = filterKey;
-            refreshContinueWatchingViews();
-            showFeedback("Continue watching: " + label);
+            if (continueRv != null) continueRv.requestFocus();
         });
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

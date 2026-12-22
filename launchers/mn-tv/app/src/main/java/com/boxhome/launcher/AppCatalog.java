@@ -322,10 +322,7 @@ final class AppCatalog {
     }
 
     static List<Entry> buildYourAppsRow(Context ctx, List<Entry> allApps) {
-        List<Entry> row = new ArrayList<>(getOrderedApps(ctx, allApps));
-        int insertAt = Math.min(6, row.size());
-        row.add(insertAt, new Entry(SPECIAL_ALL_APPS, "All apps", null, null, GRAD_ALL_APPS, R.drawable.ic_grid));
-        return row;
+        return new ArrayList<>(getOrderedApps(ctx, allApps));
     }
 
     static List<String> getOrderSnapshot(Context ctx, List<Entry> allApps) {

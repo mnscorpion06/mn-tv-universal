@@ -24,7 +24,8 @@ import java.util.concurrent.Executors;
 
 /**
  * Fetches live movie, series, trailer, and upcoming highlights from Stremio's public Cinemeta catalog
- * or builds highlights from the user's live Continue Watching items, based on user preference.
+ * (including HD backdrops, transparent title logos, year, runtime, IMDb score & genres)
+ * or builds highlights from the user's live Continue Watching items.
  */
 final class HighlightsRepository {
 
@@ -66,27 +67,39 @@ final class HighlightsRepository {
         final String badge;
         final String title;
         final String description;
-        final String metaLine; // e.g. "2026 • IMDb 7.9 • 175 min • Documentary"
+        final String year;
+        final String runtime;
+        final String imdbRating;
+        final String genresLine;
+        final String metaLine;
         final String castLine;
         final String backgroundUrl;
         final String posterUrl;
+        final String logoUrl;
         final String thumbPath;
         final String stremioUri;
         final String trailerYtId;
         final String targetPackage;
 
         Highlight(String id, String type, String badge, String title, String description,
+                  String year, String runtime, String imdbRating, String genresLine,
                   String metaLine, String castLine, String backgroundUrl, String posterUrl,
-                  String thumbPath, String stremioUri, String trailerYtId, String targetPackage) {
+                  String logoUrl, String thumbPath, String stremioUri, String trailerYtId,
+                  String targetPackage) {
             this.id = id;
             this.type = type;
             this.badge = badge;
             this.title = title;
             this.description = description;
+            this.year = year;
+            this.runtime = runtime;
+            this.imdbRating = imdbRating;
+            this.genresLine = genresLine;
             this.metaLine = metaLine;
             this.castLine = castLine;
             this.backgroundUrl = backgroundUrl;
             this.posterUrl = posterUrl;
+            this.logoUrl = logoUrl;
             this.thumbPath = thumbPath;
             this.stremioUri = stremioUri;
             this.trailerYtId = trailerYtId;
@@ -127,7 +140,6 @@ final class HighlightsRepository {
         list.add(new SourceOption(SRC_CONTINUE_WATCHING, "Continue Watching",
                 "Highlight your own unfinished movies & videos"));
 
-        // Dynamically offer every installed streaming/video app already on the user's TV
         for (AppCatalog.Entry e : installedApps) {
             if (AppCatalog.isStreamingOrMediaApp(e.packageName)) {
                 list.add(new SourceOption("app:" + e.packageName, e.label + " · Highlights",
@@ -191,9 +203,10 @@ final class HighlightsRepository {
                 items.add(new Highlight(
                         "fallback", "fallback", "Featured tonight · " + sourceName,
                         "Evening Highlights",
-                        "Pick up where you left off, switch your suggestion source above, or open any app on your TV.",
+                        "Pick up where you left off, switch your suggestion source, or open any app on your TV.",
+                        "", "", "", "MN TV  •  Interactive Highlights",
                         "MN TV  •  Interactive Highlights", "",
-                        "", "", "", "", "", ""));
+                        "", "", "", "", "", "", ""));
             }
 
             final List<Highlight> result = items;
@@ -211,8 +224,9 @@ final class HighlightsRepository {
             out.add(new Highlight(
                     it.id, "continue", "Continue · " + it.appName,
                     it.title, desc,
+                    "", it.formatRemaining(), "", it.appName,
                     it.appName + "  •  " + it.formatRemaining(), "",
-                    it.posterUrl, it.posterUrl, it.thumbPath, it.deepLinkUri, "", it.packageName));
+                    it.posterUrl, it.posterUrl, "", it.thumbPath, it.deepLinkUri, "", it.packageName));
             if (out.size() >= 10) break;
         }
         return out;
@@ -274,6 +288,11 @@ final class HighlightsRepository {
                 String bg = m.optString("background", "");
                 if (bg.isEmpty()) bg = poster;
 
+                String logo = m.optString("logo", "");
+                if (logo.isEmpty() && id.startsWith("tt")) {
+                    logo = "https://images.metahub.space/logo/medium/" + id + "/img";
+                }
+
                 String trailerId = "";
                 JSONArray trailers = m.optJSONArray("trailers");
                 if (trailers != null && trailers.length() > 0) {
@@ -281,6 +300,16 @@ final class HighlightsRepository {
                     if (t0 != null) trailerId = t0.optString("source", "");
                 }
                 if (trailersOnly && trailerId.isEmpty()) continue;
+
+                StringBuilder genresSb = new StringBuilder();
+                JSONArray genres = m.optJSONArray("genres");
+                if (genres != null && genres.length() > 0) {
+                    for (int g = 0; g < Math.min(3, genres.length()); g++) {
+                        if (g > 0) genresSb.append(", ");
+                        genresSb.append(genres.optString(g));
+                    }
+                }
+                String genresLine = genresSb.toString();
 
                 StringBuilder metaLine = new StringBuilder();
                 if (!year.isEmpty()) metaLine.append(year);
@@ -292,11 +321,9 @@ final class HighlightsRepository {
                     if (metaLine.length() > 0) metaLine.append("  •  ");
                     metaLine.append(runtime);
                 }
-                JSONArray genres = m.optJSONArray("genres");
-                if (genres != null && genres.length() > 0) {
+                if (!genresLine.isEmpty()) {
                     if (metaLine.length() > 0) metaLine.append("  •  ");
-                    metaLine.append(genres.optString(0));
-                    if (genres.length() > 1) metaLine.append(", ").append(genres.optString(1));
+                    metaLine.append(genresLine);
                 }
 
                 StringBuilder cast = new StringBuilder();
@@ -317,9 +344,10 @@ final class HighlightsRepository {
                 parsed.add(new Highlight(
                         id, type, badge, name,
                         desc.isEmpty() ? "Open to watch details, cast, and playback options." : desc,
+                        year, runtime, rating, genresLine,
                         metaLine.toString(), cast.toString(),
-                        bg, poster, "", stremioUri, trailerId, targetPkg));
-                if (parsed.size() >= 12) break;
+                        bg, poster, logo, "", stremioUri, trailerId, targetPkg));
+                if (parsed.size() >= 10) break;
             }
         } catch (Throwable ignored) {
         }
@@ -333,7 +361,7 @@ final class HighlightsRepository {
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(9000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "MN-TV/2.0");
+            conn.setRequestProperty("User-Agent", "MN-TV/3.5");
             if (conn.getResponseCode() != 200) return null;
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             try (InputStream is = conn.getInputStream()) {

@@ -18,8 +18,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Disk-cached + memory-LRU downsampling image loader with redirect handling & retry
- * so Featured movie pictures load instantaneously even immediately after reboot.
+ * Full-color ARGB_8888 disk-cached + resolution-aware memory-LRU image loader
+ * so hero backdrops stay razor-sharp 1080p and transparent movie logo PNGs render cleanly.
  */
 final class ImageLoader {
 
@@ -29,7 +29,7 @@ final class ImageLoader {
 
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(4);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(18);
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(24);
     private static File diskCacheDir;
 
     static void init(Context ctx) {
@@ -45,13 +45,16 @@ final class ImageLoader {
 
     static void loadFileOrUrl(String localPath, String primaryUrl, String fallbackUrl,
                               int maxW, int maxH, Callback cb) {
-        String key = (localPath != null && !localPath.isEmpty())
+        String baseKey = (localPath != null && !localPath.isEmpty())
                 ? ("file:" + localPath)
                 : ("url:" + (primaryUrl != null ? primaryUrl : ""));
-        if (key.equals("url:") && (fallbackUrl == null || fallbackUrl.isEmpty())) {
+        if (baseKey.equals("url:") && (fallbackUrl == null || fallbackUrl.isEmpty())) {
             cb.onLoaded(null);
             return;
         }
+        // Include requested size bucket so crisp 1920px hero images never collide with 360px card thumbs
+        String sizeTag = (maxW >= 1200) ? "@hd" : "@sm";
+        String key = baseKey + sizeTag;
         Bitmap cached = CACHE.get(key);
         if (cached != null && !cached.isRecycled()) {
             cb.onLoaded(cached);
@@ -86,7 +89,6 @@ final class ImageLoader {
         }
         byte[] bytes = downloadBytesWithRedirects(urlStr, 0);
         if (bytes == null) {
-            // One gentle retry for transient Wi-Fi hiccups
             bytes = downloadBytesWithRedirects(urlStr, 0);
         }
         if (bytes == null || bytes.length < 256) return null;
@@ -141,7 +143,7 @@ final class ImageLoader {
                 int total = 0;
                 while ((n = is.read(buf)) != -1) {
                     total += n;
-                    if (total > 4_000_000) return null;
+                    if (total > 6_000_000) return null;
                     baos.write(buf, 0, n);
                 }
             }
@@ -162,7 +164,7 @@ final class ImageLoader {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
             opts.inSampleSize = calcSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
             opts.inJustDecodeBounds = false;
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeFile(path, opts);
         } catch (Throwable t) {
             return null;
@@ -177,7 +179,7 @@ final class ImageLoader {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
             opts.inSampleSize = calcSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
             opts.inJustDecodeBounds = false;
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
         } catch (Throwable t) {
             return null;
