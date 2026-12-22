@@ -1,0 +1,192 @@
+package com.boxhome.launcher;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.util.LruCache;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Disk-cached + memory-LRU downsampling image loader with redirect handling & retry
+ * so Featured movie pictures load instantaneously even immediately after reboot.
+ */
+final class ImageLoader {
+
+    interface Callback {
+        void onLoaded(Bitmap bitmap);
+    }
+
+    private static final ExecutorService EXEC = Executors.newFixedThreadPool(4);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(18);
+    private static File diskCacheDir;
+
+    static void init(Context ctx) {
+        if (ctx != null && diskCacheDir == null) {
+            diskCacheDir = new File(ctx.getApplicationContext().getCacheDir(), "img_cache");
+            if (!diskCacheDir.exists()) diskCacheDir.mkdirs();
+        }
+    }
+
+    static void loadFileOrUrl(String localPath, String primaryUrl, int maxW, int maxH, Callback cb) {
+        loadFileOrUrl(localPath, primaryUrl, null, maxW, maxH, cb);
+    }
+
+    static void loadFileOrUrl(String localPath, String primaryUrl, String fallbackUrl,
+                              int maxW, int maxH, Callback cb) {
+        String key = (localPath != null && !localPath.isEmpty())
+                ? ("file:" + localPath)
+                : ("url:" + (primaryUrl != null ? primaryUrl : ""));
+        if (key.equals("url:") && (fallbackUrl == null || fallbackUrl.isEmpty())) {
+            cb.onLoaded(null);
+            return;
+        }
+        Bitmap cached = CACHE.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            cb.onLoaded(cached);
+            return;
+        }
+        EXEC.execute(() -> {
+            Bitmap bmp = null;
+            if (localPath != null && !localPath.isEmpty() && new File(localPath).exists()) {
+                bmp = decodeFileSampled(localPath, maxW, maxH);
+            }
+            if (bmp == null && primaryUrl != null && !primaryUrl.isEmpty()) {
+                bmp = loadWithDiskCache(primaryUrl, maxW, maxH);
+            }
+            if (bmp == null && fallbackUrl != null && !fallbackUrl.isEmpty()
+                    && !fallbackUrl.equals(primaryUrl)) {
+                bmp = loadWithDiskCache(fallbackUrl, maxW, maxH);
+            }
+            if (bmp != null) {
+                CACHE.put(key, bmp);
+            }
+            final Bitmap result = bmp;
+            MAIN.post(() -> cb.onLoaded(result));
+        });
+    }
+
+    private static Bitmap loadWithDiskCache(String urlStr, int reqW, int reqH) {
+        File diskFile = cacheFileFor(urlStr);
+        if (diskFile != null && diskFile.exists() && diskFile.length() > 512) {
+            Bitmap fromDisk = decodeFileSampled(diskFile.getAbsolutePath(), reqW, reqH);
+            if (fromDisk != null) return fromDisk;
+            diskFile.delete();
+        }
+        byte[] bytes = downloadBytesWithRedirects(urlStr, 0);
+        if (bytes == null) {
+            // One gentle retry for transient Wi-Fi hiccups
+            bytes = downloadBytesWithRedirects(urlStr, 0);
+        }
+        if (bytes == null || bytes.length < 256) return null;
+
+        if (diskFile != null) {
+            try (FileOutputStream fos = new FileOutputStream(diskFile)) {
+                fos.write(bytes);
+            } catch (Throwable ignored) {
+            }
+        }
+        return decodeBytesSampled(bytes, reqW, reqH);
+    }
+
+    private static File cacheFileFor(String urlStr) {
+        if (diskCacheDir == null) return null;
+        if (!diskCacheDir.exists()) diskCacheDir.mkdirs();
+        String name = Integer.toHexString(urlStr.hashCode()) + "_" + Math.abs(urlStr.length()) + ".img";
+        return new File(diskCacheDir, name);
+    }
+
+    private static byte[] downloadBytesWithRedirects(String urlStr, int depth) {
+        if (depth > 4 || urlStr == null || !(urlStr.startsWith("http://") || urlStr.startsWith("https://"))) {
+            return null;
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 11; TV) AppleWebKit/537.36");
+            conn.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,image/*,*/*;q=0.8");
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc != null && !loc.isEmpty()) {
+                    URL resolved = new URL(new URL(urlStr), loc);
+                    return downloadBytesWithRedirects(resolved.toString(), depth + 1);
+                }
+                return null;
+            }
+            if (code != 200) {
+                Log.w("MNTV_IMG", "HTTP " + code + " for " + urlStr);
+                return null;
+            }
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = is.read(buf)) != -1) {
+                    total += n;
+                    if (total > 4_000_000) return null;
+                    baos.write(buf, 0, n);
+                }
+            }
+            return baos.toByteArray();
+        } catch (Throwable t) {
+            Log.w("MNTV_IMG", "Failed " + urlStr + ": " + t.getClass().getSimpleName() + " " + t.getMessage());
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static Bitmap decodeFileSampled(String path, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+            opts.inSampleSize = calcSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Bitmap decodeBytesSampled(byte[] data, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+            opts.inSampleSize = calcSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static int calcSampleSize(int w, int h, int reqW, int reqH) {
+        int s = 1;
+        while ((w / s) > reqW * 2 || (h / s) > reqH * 2) s *= 2;
+        return Math.max(1, s);
+    }
+}

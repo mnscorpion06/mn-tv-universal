@@ -1,0 +1,4 @@
+-keep class com.boxhome.launcher.BoxHomeService { *; }
+-keep class com.boxhome.launcher.MediaTrackerService { *; }
+-keep class com.boxhome.launcher.BootReceiver { *; }
+-keep class com.boxhome.launcher.ApkFileProvider { *; }

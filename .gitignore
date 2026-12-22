@@ -1,0 +1,26 @@
+# Build outputs & Gradle caches
+**/build/
+**/.gradle/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Private keys & signing secrets
+*.keystore
+*.jks
+*.p12
+*.pem
+signing_secrets.json
+
+# Local device snapshots & generated restore backups (contain personal device info)
+backups/
+dist/
+
+# IDE & OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
