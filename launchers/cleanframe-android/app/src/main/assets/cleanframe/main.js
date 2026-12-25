@@ -13,22 +13,28 @@
   var KEYS = { 37: 'left', 38: 'up', 39: 'right', 40: 'down', 13: 'ok', 27: 'back', 8: 'back', 10009: 'back', 461: 'back' };
   var FULL = 'Home holds nine apps. Remove one first.', LAST = 'Home needs one app';
 
-  var PRIMARY_APPS = (function () {
-    if (window.AndroidBridge && typeof window.AndroidBridge.getInstalledAppsJson === 'function') {
+  var HAS_ANDROID_BRIDGE = !!(window.AndroidBridge && typeof window.AndroidBridge.getInstalledAppsJson === 'function');
+  var ALL_INSTALLED_ANDROID = (function () {
+    if (HAS_ANDROID_BRIDGE) {
       try {
         var installed = JSON.parse(window.AndroidBridge.getInstalledAppsJson() || '[]');
         if (Array.isArray(installed) && installed.length) {
-          return installed.slice(0, 9).map(function (a) {
+          return installed.map(function (a) {
             return { id: a.appId, appId: a.appId, name: a.name, brand: a.brand || '', mark: !!a.brand, icon: a.icon || '' };
           });
         }
       } catch (e) {}
     }
-    return [
-      { id: 'com.boxhome.launcher', name: 'MN TV', brand: '', mark: false, appId: 'com.boxhome.launcher' }
-    ];
+    return null;
   }());
-  var PRIMARY = PRIMARY_APPS.map(function (a) { return a.id; }), APPS = PRIMARY_APPS.slice(), ALPHA = [];
+  var PRIMARY_APPS = ALL_INSTALLED_ANDROID && ALL_INSTALLED_ANDROID.length
+    ? ALL_INSTALLED_ANDROID.slice(0, 9)
+    : [
+        { id: 'com.boxhome.launcher', name: 'MN TV', brand: '', mark: false, appId: 'com.boxhome.launcher' }
+      ];
+  var PRIMARY = PRIMARY_APPS.map(function (a) { return a.id; });
+  var APPS = ALL_INSTALLED_ANDROID && ALL_INSTALLED_ANDROID.length ? ALL_INSTALLED_ANDROID.slice() : PRIMARY_APPS.slice();
+  var ALPHA = [];
   var WALLS = window.CleanFrameWallpapers || [{ id: 'misty', name: 'Misty coast', tone: 'light', ut: { tr: 'mist', br: 'mist' }, frostVeil: .20 }];
   var ADAPTIVE_INK = window.CleanFrameAdaptiveInk || {};
   WALLS.forEach(function (w) { w.ut = w.ut || { tr: 'light', br: 'light' }; w.frostVeil = w.frostVeil || .12; });
@@ -390,24 +396,42 @@
     var legacyList = s.theme === 'list', h = [], recent = [], records = Array.isArray(s.appRecords) ? s.appRecords : [];
     DEVICES = cleanDevices(s.devices);
     APPS.forEach(function (a) { if (isInput(a)) labelInput(a); });
+    var installedSet = {};
+    if (ALL_INSTALLED_ANDROID) {
+      ALL_INSTALLED_ANDROID.forEach(function (a) { installedSet[a.id] = true; });
+    }
     records.slice(0, 256).forEach(function (a) {
       // Older builds may have rewritten a pin as a normal app without its port.
       if (a && inputId(a.id)) {
         if (inputPort(a.input) && a.id === 'hdmi-' + a.input) inputApp(a.input);
         return;
       }
+      if (ALL_INSTALLED_ANDROID && a && !installedSet[a.id]) return; // Prune uninstalled Android apps!
       if (!a || !safeId(a.id) || !safeId(a.appId) || inputId(a.appId) || typeof a.name !== 'string' || !a.name.trim() || app(a.id)) return;
       var KNOWN_BRANDS = ['stremio', 'youtube', 'netflix', 'disneyplus', 'primevideo', 'appletv', 'hbomax', 'spotify', 'tubi'];
       var b = KNOWN_BRANDS.indexOf(a.brand) >= 0 ? a.brand : '';
       APPS.push({ id: a.id, appId: a.appId, name: a.name.slice(0, 160), brand: b, mark: !!b, icon: safeIcon(a.icon) });
     });
+    var prunedAny = false;
     (Array.isArray(s.home) ? s.home : Array.isArray(s.dock) ? s.dock : []).forEach(function (id) {
       if (!safeId(id) || h.indexOf(id) >= 0 || h.length >= CAP) return;
-      if (!app(id) && id.indexOf('.') > 0) APPS.push({ id: id, appId: id, name: id.split('.').pop(), mark: false });
+      if (ALL_INSTALLED_ANDROID && !inputId(id) && !installedSet[id]) { prunedAny = true; return; }
+      if (!ALL_INSTALLED_ANDROID && !app(id) && id.indexOf('.') > 0) APPS.push({ id: id, appId: id, name: id.split('.').pop(), mark: false });
       if (app(id)) h.push(id);
     });
+    // When uninstalled ghost apps were removed, backfill top installed apps in universal priority order
+    if (prunedAny && ALL_INSTALLED_ANDROID) {
+      PRIMARY.forEach(function (pid) {
+        if (h.length < CAP && h.indexOf(pid) < 0 && app(pid)) {
+          h.push(pid);
+        }
+      });
+    }
     if (!h.length) h = PRIMARY.slice();
-    (Array.isArray(s.recent) ? s.recent : []).forEach(function (id) { if (safeId(id) && app(id) && h.indexOf(id) < 0 && recent.indexOf(id) < 0 && recent.length < 5) recent.push(id); });
+    (Array.isArray(s.recent) ? s.recent : []).forEach(function (id) {
+      if (ALL_INSTALLED_ANDROID && !inputId(id) && !installedSet[id]) return;
+      if (safeId(id) && app(id) && h.indexOf(id) < 0 && recent.indexOf(id) < 0 && recent.length < 5) recent.push(id);
+    });
     return {
       bg: pick(modern.bg, LOOK_VALUES.bg, legacyList ? 'dark' : 'photo'), layout: pick(modern.layout, LOOK_VALUES.layout, legacyList ? 'list' : 'horizon'),
       frame: pick(modern.frame, LOOK_VALUES.frame, 'off'), border: pick(modern.border, LOOK_VALUES.border, 'paper'),
@@ -571,6 +595,17 @@
       });
       ALPHA.sort(function (a, b) { return app(a).name.toLowerCase().localeCompare(app(b).name.toLowerCase()); });
       catalog.loaded = true; catalog.error = null; catalog.revision++;
+      // Auto-prune any uninstalled apps from Home dock & recent list in real time!
+      if (HAS_ANDROID_BRIDGE && S.c && Array.isArray(S.c.home)) {
+        var liveHome = S.c.home.filter(function (id) { return inputId(id) || ALPHA.indexOf(id) >= 0; });
+        var liveRecent = (S.c.recent || []).filter(function (id) { return inputId(id) || ALPHA.indexOf(id) >= 0; });
+        if (!liveHome.length && ALPHA.length) liveHome = ALPHA.slice(0, CAP);
+        if (liveHome.length !== S.c.home.length || liveRecent.length !== (S.c.recent || []).length) {
+          var updated = next(liveHome, liveRecent);
+          if (liveHome.indexOf(updated.lastApp) < 0) updated.lastApp = liveHome[0];
+          write(updated, 'Prune uninstalled apps');
+        }
+      }
       if (top().id === 'apps' && oldFocus && ALPHA.indexOf(oldFocus) >= 0) top().f.i = ALPHA.indexOf(oldFocus);
       norm(); render();
     });

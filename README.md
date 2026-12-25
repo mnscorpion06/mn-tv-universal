@@ -23,36 +23,38 @@ Automatically detects your TV's real manufacturer, model, chipset, Android versi
 | :---: | :---: |
 | ![MN TV HomeOS Editorial](docs/screenshots/mn-tv-homeos.jpg) | ![MN TV Zen Minimal](docs/screenshots/mn-tv-zen.jpg) |
 
-| Interactive Hold-OK App Sorting | CleanFrame Backup Launcher |
+| Unified Library & On-Box Cloud Sync | CleanFrame Backup Launcher |
 | :---: | :---: |
-| ![MN TV Live App Sorting](docs/screenshots/mn-tv-live-sorting.jpg) | ![CleanFrame Android TV Home](docs/screenshots/cleanframe-home.jpg) |
+| ![MN TV Library & Sync](docs/screenshots/mn-tv-library.jpg) | ![CleanFrame Android TV Home](docs/screenshots/cleanframe-home.jpg) |
 
-### CleanFrame — Live-Preview Settings
-![CleanFrame Live-Preview Settings](docs/screenshots/cleanframe-settings.jpg)
+| Interactive Hold-OK App Sorting | CleanFrame Live-Preview Settings |
+| :---: | :---: |
+| ![MN TV Live App Sorting](docs/screenshots/mn-tv-live-sorting.jpg) | ![CleanFrame Live-Preview Settings](docs/screenshots/cleanframe-settings.jpg) |
 
 ---
 
 ## Features
 
-### MN TV Primary Launcher (`launchers/mn-tv`)
+### MN TV Primary Launcher (`launchers/mn-tv` — v3.6)
+- **Full-Bleed Right-Stage Cinema Hero Banner** — Widescreen 16:9 backdrop composition with smooth multi-stop horizontal feathering, transparent title logos, year/IMDb/genre metadata strip, one-click **Watch Later** bookmarking, and daily real-time catalog auto-refresh
 - **3 Live-Switchable Launcher Styles** (in the **Customize** tab):
-  - **MN TV Cinema** — Dynamic hero movie/show highlights, brand-matched app row, Featured suggestions, and per-app Continue Watching
+  - **MN TV Cinema** — Editorial Hero movie/show banner, uniform edge-to-edge brand-matched app row, auto-adapting series discovery rows, and real-time Continue Watching
   - **HomeOS Editorial** — Misty Nordic fjord mountain dusk backdrop, centered translucent tab capsule, frosted Local Time/Date card, bold editorial greeting, and 6 dark-glass app cards
   - **Zen Minimal** — Stylized Red Fuji art, minimal clock & controls, sliding hairline focus bar, and floating white-circle spotlight dock
 - **4 Icon Styles & 4 Backdrops** — Mix & match `Brand Cards`, `Dark Glass`, `Zen Spotlight`, or `Circle Badges` with `Dynamic Glow`, `Nordic Mountains`, `Red Fuji Art`, or `Pure Midnight`
+- **Auto-Adapting Media & On-Box Cloud Sync** — Automatically adapts Hero sources & series rows to whatever media apps you have installed on your TV (zero dead rows when an app is uninstalled). Includes native **On-Box Nuvio Cloud Sync** (`NuvioCloudSync` + zero-dependency **QR Code TV Sign-In**) that keeps Watch Progress, Hero Banner (`Continue Watching` & `Nuvio TV · My Library`), Watch Later, and Library synced directly inside the TV box with zero PC required
+- **Unified Library Tab** — Combines **Watch Later**, per-app **Continue Watching** (tracked live via `MediaSessionManager`, hidden when empty), and synced account libraries with smooth D-pad focus & scroll persistence
 - **Hold-OK Interactive App Sorting** — Hold **OK** on any app in **Your apps** to slide it Left/Right live, jump it to slot #1, or sort A–Z / Recently Used
-- **Locked Horizontal Navigation** — `LockedHorizontalRecyclerView` keeps Left/Right D-pad navigation strictly inside the active row without jumping upward
-- **Real-Time Continue Watching** — Automatically tracks unfinished videos across whatever media or streaming apps are already installed on your TV via `MediaSessionManager` (hidden automatically when empty)
-- **User-Controlled Suggestions** — Add or remove Featured suggestions and Hero suggestions anytime, or switch sources (`Trending Movies`, `Trending Series`, `What's Coming`, `Movie Trailers`, `Continue Watching`, or any media app installed on your TV)
-- **Customizable Profile & Device Settings** — Top-bar Search + Device Settings gear + customizable non-orange Profile avatar with Google Account sign-in
+- **Locked Horizontal & Instant Tab Navigation** — `LockedHorizontalRecyclerView` keeps Left/Right navigation strictly inside the active row, while navigating across top tabs switches sections immediately
+- **Slide-In Quick Settings & Live Network Icon** — Top-bar Search + Device Settings gear (instant slide-in Quick Settings drawer for Wi-Fi, Display, Bluetooth & Remotes, Ambient Art Mode, Apps & Storage, System Settings) + live Wi-Fi signal strength / Ethernet status icon + customizable Profile avatar
 - **Universal Boot Handover (`BoxHomeService`)** — Dynamically discovers OEM stock launchers on any TV model and redirects Home/boot cleanly to MN TV **without disabling stock launchers** (preventing boot-loop/black-screen bricks)
-- **Built-In Online OTA Updates (`UpdateManager`)** — Automatically checks signed GitHub Releases (`update.json`), verifies SHA-256 checksums, and updates both **MN TV** and **CleanFrame** over Wi-Fi right from your TV remote
+- **Built-In Online OTA Updates (`UpdateManager`)** — Automatically checks signed GitHub Releases (`update.json`), verifies SHA-256 checksums, and updates both **MN TV** and **CleanFrame** over Wi-Fi right from your TV remote (including a dedicated **Check for Updates** button below Home)
 
-### CleanFrame Backup Launcher (`launchers/cleanframe-android`)
+### CleanFrame Backup Launcher (`launchers/cleanframe-android` — v1.1.0)
 - Full Android TV adaptation of the MIT-licensed [CleanFrame](https://github.com/nthnclrk/CleanFrame) interface
-- **30 curated photographs & classic artworks** (including *Red Fuji*, *Misty coast*, *Northern lights*, *Composition VIII*, *Northeaster*)
+- **30 curated photographs & classic artworks** (including *Red Fuji*, *Misty coast*, *Northern lights*, *Composition VIII*, *Northeaster*) plus an Android TV **Ambient Art Screensaver (`AmbientDreamService`)**
 - **3 layouts** (`Horizon`, `Dock`, `List`), **4 fonts** (`Manrope`, `Allo`, `Geist`, `Newsreader`), and **14 live-preview adjustments**
-- Real Android TV app discovery, real app icons, DPI-accurate 1920×1080 scaling, full D-pad remote control, and 1-click return to MN TV
+- **Universal Normalized Icon Engine** — Automatically discovers installed TV apps, prunes uninstalled ghost entries, normalizes all icons into uniform rounded-square cards with crisp silhouette shadows, scales cleanly at 1920×1080, and provides 1-click return to MN TV
 
 ---
 

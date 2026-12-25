@@ -80,10 +80,30 @@ final class ContinueWatchingStore {
         final String posterUrl;
         final String deepLinkUri;
         final long updatedAt;
+        final boolean syncedFromAccount;
+        final String logoUrl;
+        final String mediaId;
+        final String mediaType;
 
         Item(String id, String packageName, String appName, String title, String subtitle,
              long positionMs, long durationMs, float progress,
              String thumbPath, String posterUrl, String deepLinkUri, long updatedAt) {
+            this(id, packageName, appName, title, subtitle, positionMs, durationMs, progress,
+                    thumbPath, posterUrl, deepLinkUri, updatedAt, false, "", "", "");
+        }
+
+        Item(String id, String packageName, String appName, String title, String subtitle,
+             long positionMs, long durationMs, float progress,
+             String thumbPath, String posterUrl, String deepLinkUri, long updatedAt,
+             boolean syncedFromAccount) {
+            this(id, packageName, appName, title, subtitle, positionMs, durationMs, progress,
+                    thumbPath, posterUrl, deepLinkUri, updatedAt, syncedFromAccount, "", "", "");
+        }
+
+        Item(String id, String packageName, String appName, String title, String subtitle,
+             long positionMs, long durationMs, float progress,
+             String thumbPath, String posterUrl, String deepLinkUri, long updatedAt,
+             boolean syncedFromAccount, String logoUrl, String mediaId, String mediaType) {
             this.id = id;
             this.packageName = packageName;
             this.appName = appName;
@@ -96,21 +116,43 @@ final class ContinueWatchingStore {
             this.posterUrl = posterUrl;
             this.deepLinkUri = deepLinkUri;
             this.updatedAt = updatedAt;
+            this.syncedFromAccount = syncedFromAccount;
+            this.logoUrl = logoUrl != null ? logoUrl : "";
+            this.mediaId = mediaId != null ? mediaId : "";
+            this.mediaType = mediaType != null ? mediaType : "";
+        }
+
+        boolean hasDisplayProgress() {
+            if (durationMs < 30_000L) return false;
+            return syncedFromAccount ? positionMs >= 1_000L : (positionMs >= 15_000L && progress > 0.005f);
         }
 
         String formatRemaining() {
-            if (durationMs > 0 && positionMs >= 0 && durationMs > positionMs) {
+            String epPrefix = "";
+            if (subtitle != null && !subtitle.trim().isEmpty()) {
+                String s = subtitle.trim();
+                if (s.matches("(?i)^S\\d+\\s*E\\d+.*")) {
+                    int dot = s.indexOf("•");
+                    epPrefix = (dot > 0 ? s.substring(0, dot).trim() : (s.length() > 12 ? s.substring(0, 12).trim() : s)) + "  •  ";
+                }
+            }
+            boolean validPos = syncedFromAccount ? positionMs >= 1_000L : positionMs >= 15_000L;
+            if (durationMs >= 30_000L && validPos && durationMs > positionMs) {
                 long remMin = Math.max(1L, (durationMs - positionMs) / 60_000L);
                 int pct = Math.round(progress * 100f);
-                if (remMin >= 60) {
-                    return (remMin / 60) + "h " + (remMin % 60) + "m left  •  " + pct + "%";
+                String remStr = (remMin >= 60)
+                        ? ((remMin / 60) + "h " + (remMin % 60) + "m left")
+                        : (remMin + "m left");
+                if (pct >= 1) {
+                    return epPrefix + remStr + "  •  " + Math.min(99, pct) + "%";
                 }
-                return remMin + "m left  •  " + pct + "%";
+                return epPrefix + remStr;
             }
-            if (progress > 0.01f) {
-                return Math.round(progress * 100f) + "% watched";
+            if (positionMs >= 15_000L) {
+                long mins = Math.max(1L, positionMs / 60_000L);
+                return epPrefix + mins + "m watched";
             }
-            return "In progress";
+            return epPrefix.isEmpty() ? "Saved to watch" : epPrefix.replace("  •  ", "");
         }
     }
 
@@ -151,14 +193,21 @@ final class ContinueWatchingStore {
             String thumb = !isEmpty(item.thumbPath) ? item.thumbPath : (existing != null ? existing.thumbPath : "");
             String poster = !isEmpty(item.posterUrl) ? item.posterUrl : (existing != null ? existing.posterUrl : "");
             String link = !isEmpty(item.deepLinkUri) ? item.deepLinkUri : (existing != null ? existing.deepLinkUri : "");
+            String logo = !isEmpty(item.logoUrl) ? item.logoUrl : (existing != null ? existing.logoUrl : "");
+            String mId = !isEmpty(item.mediaId) ? item.mediaId : (existing != null ? existing.mediaId : "");
+            String mType = !isEmpty(item.mediaType) ? item.mediaType : (existing != null ? existing.mediaType : "");
+            float cleanProgress = (item.durationMs >= 30_000L && item.positionMs >= 15_000L)
+                    ? Math.max(0.01f, Math.min(0.99f, item.progress))
+                    : 0f;
             savedItem = new Item(
                     item.id, item.packageName, item.appName, item.title.trim(),
                     item.subtitle != null ? item.subtitle.trim() : "",
                     item.positionMs, item.durationMs,
-                    Math.max(0.02f, Math.min(0.99f, item.progress)),
-                    thumb, poster, link, item.updatedAt);
+                    cleanProgress,
+                    thumb, poster, link, item.updatedAt, false, logo, mId, mType);
             next.add(0, savedItem);
-            needsEnrich = isEmpty(poster) && isEmpty(thumb);
+        // Always enrich Full-HD 16:9 widescreen backdrop when posterUrl is missing or is a vertical portrait poster
+        needsEnrich = isEmpty(poster) || poster.contains("/poster/");
         }
         while (next.size() > MAX_ITEMS) next.remove(next.size() - 1);
         writeLocal(ctx, next);
@@ -167,6 +216,76 @@ final class ContinueWatchingStore {
         if (needsEnrich && savedItem != null) {
             enrichFromCinemetaAsync(ctx.getApplicationContext(), savedItem);
         }
+    }
+
+    /**
+     * Merges a synced account Continue Watching snapshot for a given package (e.g., Nuvio Sync).
+     * Deduplicates against locally captured MediaSession items, preserves whichever progress
+     * timestamp is newer, upgrades HD backdrops & deep-links, and prunes finished synced items.
+     */
+    static synchronized void applyExternalSync(Context ctx, String targetPkg, List<Item> incoming) {
+        if (targetPkg == null || targetPkg.isEmpty()) return;
+        if (!isPackageInstalled(ctx, targetPkg)) return;
+
+        List<Item> existingList = readLocal(ctx);
+        Map<String, Item> existingById = new LinkedHashMap<>();
+        List<Item> result = new ArrayList<>();
+
+        for (Item old : existingList) {
+            if (targetPkg.equals(old.packageName)) {
+                existingById.put(old.id, old);
+            } else {
+                result.add(old);
+            }
+        }
+
+        java.util.Set<String> handledIds = new java.util.HashSet<>();
+        if (incoming != null) {
+            for (Item inc : incoming) {
+                if (inc == null || isEmpty(inc.title)) continue;
+                handledIds.add(inc.id);
+                Item prev = existingById.get(inc.id);
+                if (prev != null && !prev.syncedFromAccount && prev.updatedAt > inc.updatedAt) {
+                    // Local TV box playback is newer than PC sync: keep TV progress, upgrade HD art, logo & deep-link!
+                    String bestPoster = !isEmpty(inc.posterUrl) ? inc.posterUrl : prev.posterUrl;
+                    String bestLink = !isEmpty(inc.deepLinkUri) ? inc.deepLinkUri : prev.deepLinkUri;
+                    String bestSub = !isEmpty(prev.subtitle) ? prev.subtitle : inc.subtitle;
+                    String bestLogo = !isEmpty(inc.logoUrl) ? inc.logoUrl : prev.logoUrl;
+                    String bestMid = !isEmpty(inc.mediaId) ? inc.mediaId : prev.mediaId;
+                    String bestMtype = !isEmpty(inc.mediaType) ? inc.mediaType : prev.mediaType;
+                    result.add(new Item(
+                            prev.id, prev.packageName, inc.appName, inc.title, bestSub,
+                            prev.positionMs, prev.durationMs, prev.progress,
+                            prev.thumbPath, bestPoster, bestLink, prev.updatedAt, true,
+                            bestLogo, bestMid, bestMtype));
+                } else {
+                    String thumb = prev != null ? prev.thumbPath : "";
+                    String bestPoster = !isEmpty(inc.posterUrl) ? inc.posterUrl : (prev != null ? prev.posterUrl : "");
+                    String bestLink = !isEmpty(inc.deepLinkUri) ? inc.deepLinkUri : (prev != null ? prev.deepLinkUri : "");
+                    String bestLogo = !isEmpty(inc.logoUrl) ? inc.logoUrl : (prev != null ? prev.logoUrl : "");
+                    String bestMid = !isEmpty(inc.mediaId) ? inc.mediaId : (prev != null ? prev.mediaId : "");
+                    String bestMtype = !isEmpty(inc.mediaType) ? inc.mediaType : (prev != null ? prev.mediaType : "");
+                    result.add(new Item(
+                            inc.id, inc.packageName, inc.appName, inc.title, inc.subtitle,
+                            inc.positionMs, inc.durationMs, inc.progress,
+                            thumb, bestPoster, bestLink, inc.updatedAt, true,
+                            bestLogo, bestMid, bestMtype));
+                }
+            }
+        }
+
+        // Preserve locally-watched TV box sessions for targetPkg that haven't synced back to PC yet,
+        // while pruning old previously-synced entries that are no longer in the account's Continue Watching.
+        for (Item old : existingById.values()) {
+            if (!handledIds.contains(old.id) && !old.syncedFromAccount) {
+                result.add(old);
+            }
+        }
+
+        Collections.sort(result, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+        while (result.size() > MAX_ITEMS) result.remove(result.size() - 1);
+        writeLocal(ctx, result);
+        notifyChanged(ctx);
     }
 
     private static void enrichFromCinemetaAsync(Context ctx, Item target) {
@@ -184,12 +303,17 @@ final class ContinueWatchingStore {
                 for (int i = 0; i < list.size(); i++) {
                     Item it = list.get(i);
                     if (it.id.equals(target.id)) {
-                        String newLink = isEmpty(it.deepLinkUri) && "com.stremio.one".equals(it.packageName)
+                        boolean supportsStremioUri = "com.stremio.one".equals(it.packageName)
+                                || "com.nuvio.tv".equals(it.packageName);
+                        String newLink = (isEmpty(it.deepLinkUri) && supportsStremioUri)
                                 ? best.stremioUri : it.deepLinkUri;
                         list.set(i, new Item(
                                 it.id, it.packageName, it.appName, it.title, it.subtitle,
                                 it.positionMs, it.durationMs, it.progress,
-                                it.thumbPath, best.backgroundUrl, newLink, it.updatedAt));
+                                it.thumbPath, best.backgroundUrl, newLink, it.updatedAt,
+                                it.syncedFromAccount, it.logoUrl,
+                                isEmpty(it.mediaId) ? best.id : it.mediaId,
+                                isEmpty(it.mediaType) ? best.type : it.mediaType));
                         changed = true;
                         break;
                     }
@@ -218,14 +342,14 @@ final class ContinueWatchingStore {
         List<SearchHit> out = new ArrayList<>();
         try {
             String enc = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
-            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/series/top/search=" + enc + ".json", "series", out, limit);
-            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/movie/top/search=" + enc + ".json", "movie", out, limit);
+            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/series/top/search=" + enc + ".json", "series", query, out, limit);
+            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/movie/top/search=" + enc + ".json", "movie", query, out, limit);
         } catch (Throwable ignored) {
         }
         return out;
     }
 
-    private static void parseCinemetaSearch(String urlStr, String fallbackType, List<SearchHit> out, int limit) {
+    private static void parseCinemetaSearch(String urlStr, String fallbackType, String query, List<SearchHit> out, int limit) {
         if (out.size() >= limit) return;
         HttpURLConnection conn = null;
         try {
@@ -245,7 +369,11 @@ final class ContinueWatchingStore {
             JSONObject root = new JSONObject(baos.toString(StandardCharsets.UTF_8.name()));
             JSONArray metas = root.optJSONArray("metas");
             if (metas == null) return;
-            for (int i = 0; i < metas.length() && out.size() < limit; i++) {
+            String qLower = query.toLowerCase(Locale.US);
+            // Prefer exact title matches first so "House" matches "House" (tt0412142), not "House of the Dragon"!
+            List<SearchHit> exact = new ArrayList<>();
+            List<SearchHit> partial = new ArrayList<>();
+            for (int i = 0; i < metas.length() && (exact.size() + partial.size()) < limit * 2; i++) {
                 JSONObject m = metas.optJSONObject(i);
                 if (m == null) continue;
                 String id = m.optString("id", m.optString("imdb_id", ""));
@@ -253,8 +381,20 @@ final class ContinueWatchingStore {
                 String name = m.optString("name", "");
                 if (id.isEmpty() || name.isEmpty()) continue;
                 String year = m.optString("releaseInfo", m.optString("year", ""));
-                String bg = m.optString("background", m.optString("poster", ""));
-                out.add(new SearchHit(id, type, name, year, bg, "stremio:///detail/" + type + "/" + id));
+                String bg = m.optString("background", "");
+                if (bg.isEmpty() && id.startsWith("tt")) {
+                    bg = "https://images.metahub.space/background/large/" + id + "/img";
+                }
+                if (bg.isEmpty()) bg = m.optString("poster", "");
+                SearchHit hit = new SearchHit(id, type, name, year, bg, "stremio:///detail/" + type + "/" + id);
+                if (name.trim().equalsIgnoreCase(qLower)) exact.add(hit);
+                else partial.add(hit);
+            }
+            for (SearchHit h : exact) {
+                if (out.size() < limit) out.add(h);
+            }
+            for (SearchHit h : partial) {
+                if (out.size() < limit) out.add(h);
             }
         } catch (Throwable ignored) {
         } finally {
@@ -293,6 +433,34 @@ final class ContinueWatchingStore {
         notifyChanged(ctx);
     }
 
+    static synchronized void pruneUninstalledPackages(Context ctx) {
+        List<Item> list = readLocal(ctx);
+        if (list.isEmpty()) return;
+        List<Item> next = new ArrayList<>(list.size());
+        boolean changed = false;
+        for (Item it : list) {
+            if (isPackageInstalled(ctx, it.packageName)) {
+                next.add(it);
+            } else {
+                changed = true;
+            }
+        }
+        if (changed) {
+            writeLocal(ctx, next);
+            notifyChanged(ctx);
+        }
+    }
+
+    private static boolean isPackageInstalled(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        try {
+            ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static String saveThumbnail(Context ctx, String id, Bitmap bmp) {
         if (bmp == null || bmp.isRecycled()) return "";
         try {
@@ -304,7 +472,7 @@ final class ContinueWatchingStore {
             int w = bmp.getWidth();
             int h = bmp.getHeight();
             Bitmap scaled = bmp;
-            int maxDim = 480;
+            int maxDim = 1280;
             if (w > maxDim || h > maxDim) {
                 float scale = Math.min((float) maxDim / w, (float) maxDim / h);
                 scaled = Bitmap.createScaledBitmap(bmp,
@@ -312,7 +480,7 @@ final class ContinueWatchingStore {
                         Math.max(1, Math.round(h * scale)), true);
             }
             try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+                scaled.compress(Bitmap.CompressFormat.JPEG, 92, fos);
             }
             if (scaled != bmp) scaled.recycle();
             return outFile.getAbsolutePath();
@@ -322,7 +490,8 @@ final class ContinueWatchingStore {
     }
 
     static String makeId(String pkg, String title) {
-        return pkg + "|" + title.trim().toLowerCase(Locale.US);
+        String norm = cleanTitleForSearch(title).toLowerCase(Locale.US);
+        return pkg + "|" + norm;
     }
 
     private static void notifyChanged(Context ctx) {
@@ -344,26 +513,51 @@ final class ContinueWatchingStore {
             while ((n = fis.read(buf)) != -1) baos.write(buf, 0, n);
             JSONArray arr = new JSONArray(baos.toString(StandardCharsets.UTF_8.name()));
             List<Item> out = new ArrayList<>(arr.length());
+            boolean purgedLegacy = false;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
                 String title = o.optString("title", "");
                 String pkg = o.optString("packageName", "");
                 if (title.isEmpty() || pkg.isEmpty()) continue;
+                long posMs = o.optLong("positionMs", 0L);
+                long durMs = o.optLong("durationMs", 0L);
+                float prog = (float) o.optDouble("progress", 0.0);
+                boolean synced = o.optBoolean("syncedFromAccount", false);
+                // Auto-purge legacy bogus buffering/15% entries captured locally before strict playback verification
+                if (!synced && posMs < 15_000L && prog > 0.005f) {
+                    purgedLegacy = true;
+                    continue;
+                }
+                float cleanProg;
+                if (synced && durMs >= 30_000L && posMs >= 1_000L) {
+                    cleanProg = Math.max(0.001f, Math.min(0.99f, prog));
+                } else if (durMs >= 30_000L && posMs >= 15_000L) {
+                    cleanProg = Math.max(0.01f, Math.min(0.99f, prog));
+                } else {
+                    cleanProg = 0f;
+                }
                 out.add(new Item(
                         o.optString("id", makeId(pkg, title)),
                         pkg,
                         o.optString("appName", pkg),
                         title,
                         o.optString("subtitle", ""),
-                        o.optLong("positionMs", 0L),
-                        o.optLong("durationMs", 0L),
-                        (float) o.optDouble("progress", 0.1),
+                        posMs,
+                        durMs,
+                        cleanProg,
                         o.optString("thumbPath", ""),
                         o.optString("posterUrl", ""),
                         o.optString("deepLinkUri", ""),
-                        o.optLong("updatedAt", 0L)
+                        o.optLong("updatedAt", 0L),
+                        synced,
+                        o.optString("logoUrl", ""),
+                        o.optString("mediaId", ""),
+                        o.optString("mediaType", "")
                 ));
+            }
+            if (purgedLegacy) {
+                writeLocal(ctx, out);
             }
             return out;
         } catch (Throwable t) {
@@ -389,6 +583,10 @@ final class ContinueWatchingStore {
                 o.put("posterUrl", it.posterUrl);
                 o.put("deepLinkUri", it.deepLinkUri);
                 o.put("updatedAt", it.updatedAt);
+                o.put("syncedFromAccount", it.syncedFromAccount);
+                o.put("logoUrl", it.logoUrl);
+                o.put("mediaId", it.mediaId);
+                o.put("mediaType", it.mediaType);
                 arr.put(o);
             }
             File file = new File(ctx.getFilesDir(), FILE_NAME);
@@ -419,8 +617,9 @@ final class ContinueWatchingStore {
                 String intentUri = safeStr(c, 4);
                 long pos = c.isNull(5) ? 0L : c.getLong(5);
                 long dur = c.isNull(6) ? 0L : c.getLong(6);
+                if (pos < 15_000L) continue; // Ignore unplayed Watch Next recommendations
                 long ts = c.isNull(7) ? System.currentTimeMillis() : c.getLong(7);
-                float prog = (dur > 0) ? Math.min(0.98f, Math.max(0.03f, (float) pos / dur)) : 0.25f;
+                float prog = (dur >= 30_000L) ? Math.min(0.98f, Math.max(0.01f, (float) pos / dur)) : 0f;
                 out.add(new Item(
                         makeId(pkg, title), pkg, AppCatalog.resolveAppName(ctx, pkg),
                         title, sub, pos, dur, prog, "", poster, intentUri, ts));

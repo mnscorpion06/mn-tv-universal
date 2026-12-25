@@ -142,21 +142,25 @@ public class MediaTrackerService extends NotificationListenerService {
 
         long duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
         PlaybackState state = ctrl.getPlaybackState();
+        if (state == null) return;
+
+        // STRICT REAL-TIME CHECK: only record titles that have ACTUALLY played!
+        // Reject buffering, connecting, loading, error, and idle states completely.
+        int st = state.getState();
+        if (st != PlaybackState.STATE_PLAYING
+                && st != PlaybackState.STATE_PAUSED
+                && st != PlaybackState.STATE_STOPPED) {
+            return;
+        }
+
         long position = computePosition(state, duration);
+        // Require at least 15 seconds of real playback so failed streams / loading screens NEVER appear!
+        if (position < 15_000L) return;
 
-        // Ignore error/empty states; capture as soon as playback starts or pauses
-        if (state != null) {
-            int st = state.getState();
-            if (st == PlaybackState.STATE_NONE || st == PlaybackState.STATE_ERROR) return;
-            if (st == PlaybackState.STATE_STOPPED && position < 2_000L) return;
-        }
-        if (duration > 0 && position < 1_000L) {
-            if (state == null || state.getState() != PlaybackState.STATE_PLAYING) return;
-        }
-
-        float progress = (duration > 0)
-                ? Math.max(0.03f, Math.min(1.0f, (float) position / duration))
-                : 0.15f;
+        // Only compute percentage when real duration is known (>= 30s); NEVER fabricate fake 15%!
+        float progress = (duration >= 30_000L)
+                ? Math.max(0.01f, Math.min(1.0f, (float) position / duration))
+                : 0f;
 
         String id = ContinueWatchingStore.makeId(pkg, title);
 
@@ -181,27 +185,9 @@ public class MediaTrackerService extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        if (sbn == null) return;
-        String pkg = sbn.getPackageName();
-        if (shouldIgnorePackage(pkg)) return;
-        Notification n = sbn.getNotification();
-        if (n == null || n.extras == null) return;
-        // Fallback only for media-style notifications
-        boolean isMedia = Notification.CATEGORY_TRANSPORT.equals(n.category)
-                || n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION);
-        if (!isMedia) return;
-
-        CharSequence rawTitle = n.extras.getCharSequence(Notification.EXTRA_TITLE);
-        if (rawTitle == null || rawTitle.toString().trim().isEmpty()) return;
-        String title = rawTitle.toString().trim();
-        CharSequence rawSub = n.extras.getCharSequence(Notification.EXTRA_TEXT);
-        String sub = rawSub != null ? rawSub.toString().trim() : "";
-
-        String id = ContinueWatchingStore.makeId(pkg, title);
-        String appName = AppCatalog.resolveAppName(this, pkg);
-        ContinueWatchingStore.upsert(this, new ContinueWatchingStore.Item(
-                id, pkg, appName, title, sub, 0L, 0L, 0.20f,
-                "", "", "", System.currentTimeMillis()));
+        // Intentionally disabled: notifications do not carry real playback position/duration
+        // and caused false entries for streams that buffered or failed to start.
+        // Real-time playback is tracked strictly via MediaSessionManager above.
     }
 
     private long computePosition(PlaybackState state, long duration) {

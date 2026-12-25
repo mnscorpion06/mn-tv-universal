@@ -9,7 +9,15 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,6 +67,9 @@ final class AppCatalog {
 
         // Stremio -> Official Royal Indigo / Purple
         BRAND_GRADIENTS.put("com.stremio.one", new int[]{0xFF7251ED, 0xFF382285});
+
+        // Nuvio TV -> Official Electric Violet / Cyan-Indigo
+        BRAND_GRADIENTS.put("com.nuvio.tv", new int[]{0xFF4B6EF5, 0xFF1F2768});
 
         // Plex -> Official Warm Plex Gold / Amber
         BRAND_GRADIENTS.put("com.plexapp.android", new int[]{0xFFE09D12, 0xFF8C5A05});
@@ -113,6 +124,7 @@ final class AppCatalog {
     }
 
     private static final Set<String> KNOWN_STREAMING = new HashSet<>(Arrays.asList(
+            "com.nuvio.tv",
             "com.stremio.one",
             "org.smarttube.stable",
             "com.plexapp.android",
@@ -164,18 +176,138 @@ final class AppCatalog {
         final String label;
         final Intent launchIntent;
         final Drawable icon;
+        final Drawable rawIcon;
         final int[] gradient;
         final int specialIconRes;
 
         Entry(String packageName, String label, Intent launchIntent,
-              Drawable icon, int[] gradient, int specialIconRes) {
+              Drawable icon, Drawable rawIcon, int[] gradient, int specialIconRes) {
             this.packageName = packageName;
             this.label = label;
             this.launchIntent = launchIntent;
             this.icon = icon;
+            this.rawIcon = rawIcon;
             this.gradient = gradient;
             this.specialIconRes = specialIconRes;
         }
+    }
+
+    /**
+     * Universally normalizes ANY Android/Android TV app icon into a crisp 192x192 edge-to-edge
+     * square bitmap with zero double-box padding and consistent visual weight across all apps:
+     * - AdaptiveIconDrawable: renders background + foreground cleanly zoomed to the adaptive safe zone.
+     * - Opaque square/squircle legacy icons: trims transparent margins and scales edge-to-edge.
+     * - Shaped/circular/wide transparent glyphs (YouTube, SmartTube, Chrome, DLNA): trims margins and
+     *   centers proportionally at 76% fill on a sleek unified obsidian-brand tile backdrop.
+     */
+    private static Drawable normalizeSquareIcon(Context ctx, Drawable raw, int[] brandGrad) {
+        if (raw == null) return null;
+        final int size = 192;
+        try {
+            // 1. Android 8+ AdaptiveIconDrawable (Nuvio, VLC, F-Droid, Downloader, Play Store, etc.)
+            if (Build.VERSION.SDK_INT >= 26 && raw instanceof AdaptiveIconDrawable) {
+                AdaptiveIconDrawable aid = (AdaptiveIconDrawable) raw;
+                Drawable bg = aid.getBackground();
+                Drawable fg = aid.getForeground();
+                if (bg != null || fg != null) {
+                    Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                    Canvas c = new Canvas(out);
+                    // Standard Android AdaptiveIcon uses 108dp canvas with 72dp visible center (~1.33x).
+                    // Drawing at 1.28x fills 100% of the square cleanly without clipping foreground emblems!
+                    int pad = Math.round(size * 0.14f);
+                    if (bg != null) {
+                        bg.setBounds(-pad, -pad, size + pad, size + pad);
+                        bg.draw(c);
+                    } else {
+                        drawUnifiedDarkTileBg(c, size, brandGrad);
+                    }
+                    if (fg != null) {
+                        fg.setBounds(-pad, -pad, size + pad, size + pad);
+                        fg.draw(c);
+                    }
+                    return new BitmapDrawable(ctx.getResources(), out);
+                }
+            }
+
+            // 2. Render legacy/bitmap/vector drawable to inspect its real opaque content bounds
+            Bitmap src = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas sc = new Canvas(src);
+            raw.setBounds(0, 0, size, size);
+            raw.draw(sc);
+
+            int minX = size, minY = size, maxX = -1, maxY = -1;
+            int opaquePixels = 0;
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) {
+                    int a = Color.alpha(src.getPixel(x, y));
+                    if (a > 24) {
+                        opaquePixels++;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX <= minX || maxY <= minY) {
+                src.recycle();
+                return raw;
+            }
+
+            int bw = maxX - minX + 1;
+            int bh = maxY - minY + 1;
+            float aspect = (float) bw / (float) bh;
+            float fillRatio = (float) opaquePixels / (float) (bw * bh);
+
+            Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+
+            // Filled square/squircle icon (e.g. Media Center, legacy VLC, CleanFrame, Downloader):
+            // Crop transparent margins and fill 100% edge-to-edge cleanly!
+            if (fillRatio >= 0.78f && aspect >= 0.84f && aspect <= 1.19f) {
+                int trim = Math.max(1, Math.round(Math.min(bw, bh) * 0.02f));
+                Rect srcRect = new Rect(
+                        Math.min(maxX, minX + trim),
+                        Math.min(maxY, minY + trim),
+                        Math.max(minX + 1, maxX + 1 - trim),
+                        Math.max(minY + 1, maxY + 1 - trim));
+                c.drawBitmap(src, srcRect, new Rect(0, 0, size, size), p);
+            } else {
+                // Shaped emblem / wide logo / circular badge (SmartTube, YouTube, Chrome, DLNA, WifiDisplay):
+                // Place proportionally at 76% fill inside a crisp unified dark-obsidian square tile!
+                drawUnifiedDarkTileBg(c, size, brandGrad);
+                float maxTarget = size * 0.76f;
+                float scale = Math.min(maxTarget / bw, maxTarget / bh);
+                float dw = bw * scale;
+                float dh = bh * scale;
+                float left = (size - dw) * 0.5f;
+                float top = (size - dh) * 0.5f;
+                Rect srcRect = new Rect(minX, minY, maxX + 1, maxY + 1);
+                RectF dstRect = new RectF(left, top, left + dw, top + dh);
+                c.drawBitmap(src, srcRect, dstRect, p);
+            }
+            src.recycle();
+            return new BitmapDrawable(ctx.getResources(), out);
+        } catch (Throwable ignored) {
+            return raw;
+        }
+    }
+
+    private static void drawUnifiedDarkTileBg(Canvas c, int size, int[] brandGrad) {
+        int accent = (brandGrad != null && brandGrad.length > 1) ? brandGrad[1] : 0xFF1F2B46;
+        int top = blendArgb(0xFF161D2F, accent, 0.28f);
+        int bot = blendArgb(0xFF0D121F, accent, 0.18f);
+        Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgPaint.setShader(new LinearGradient(0, 0, 0, size, top, bot, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, size, size, bgPaint);
+    }
+
+    private static int blendArgb(int base, int tint, float ratio) {
+        int r = Math.round(Color.red(base) * (1f - ratio) + Color.red(tint) * ratio);
+        int g = Math.round(Color.green(base) * (1f - ratio) + Color.green(tint) * ratio);
+        int b = Math.round(Color.blue(base) * (1f - ratio) + Color.blue(tint) * ratio);
+        return Color.argb(255, r, g, b);
     }
 
     static int[] brandGradientFor(String pkg, Drawable icon) {
@@ -242,7 +374,7 @@ final class AppCatalog {
     }
 
     static boolean isStreamingOrMediaApp(String pkg) {
-        if (pkg == null) return false;
+        if (pkg == null || "com.cleanframe.tv".equals(pkg)) return false;
         if (KNOWN_STREAMING.contains(pkg)) return true;
         String lower = pkg.toLowerCase();
         return lower.contains("video") || lower.contains("tv") || lower.contains("stream")
@@ -282,13 +414,14 @@ final class AppCatalog {
             launch.setComponent(new ComponentName(pkg, ri.activityInfo.name));
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
 
-            Drawable icon = null;
+            Drawable rawIcon = null;
             try {
-                icon = ri.activityInfo.loadIcon(pm);
+                rawIcon = ri.activityInfo.loadIcon(pm);
             } catch (RuntimeException ignored) {
             }
-            int[] grad = brandGradientFor(pkg, icon);
-            list.add(new Entry(pkg, label, launch, icon, grad, 0));
+            int[] grad = brandGradientFor(pkg, rawIcon);
+            Drawable normIcon = normalizeSquareIcon(ctx, rawIcon, grad);
+            list.add(new Entry(pkg, label, launch, normIcon != null ? normIcon : rawIcon, rawIcon, grad, 0));
         }
 
         Collections.sort(list, Comparator.comparing(a -> a.label.toLowerCase()));

@@ -29,8 +29,18 @@ final class ImageLoader {
 
     private static final ExecutorService EXEC = Executors.newFixedThreadPool(4);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(24);
+    // Byte-capped 24 MB memory cache (keeps disk cache intact while preventing 200+ MB RAM bloat on 2 GB TV boxes!)
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return (value != null && !value.isRecycled()) ? value.getAllocationByteCount() : 0;
+        }
+    };
     private static File diskCacheDir;
+
+    static void clearMemoryCache() {
+        CACHE.evictAll();
+    }
 
     static void init(Context ctx) {
         if (ctx != null && diskCacheDir == null) {
@@ -39,21 +49,89 @@ final class ImageLoader {
         }
     }
 
+    static String upgradeImageUrl(String url, boolean hd) {
+        if (url == null || url.isEmpty()) return url;
+        if (url.contains("image.tmdb.org/t/p/")) {
+            String target = hd ? "/w1280/" : "/w780/";
+            return url.replace("/w185/", target)
+                    .replace("/w300/", target)
+                    .replace("/w342/", target)
+                    .replace("/w500/", target);
+        }
+        return url;
+    }
+
+    /**
+     * Prefers full-HD remote backdrop URLs over small local MediaSession thumbnails so
+     * Continue Watching hero banners and cards always render crisp high-resolution art.
+     */
+    static void loadPreferUrlThenFile(String primaryUrl, String fallbackUrl, String localPath,
+                                      int maxW, int maxH, Callback cb) {
+        boolean hd = maxW >= 1000;
+        String upPrimary = upgradeImageUrl(primaryUrl, hd);
+        String upFallback = upgradeImageUrl(fallbackUrl, hd);
+
+        boolean hasUrl = (upPrimary != null && !upPrimary.isEmpty())
+                || (upFallback != null && !upFallback.isEmpty());
+        if (!hasUrl) {
+            loadFileOrUrl(localPath, null, null, maxW, maxH, cb);
+            return;
+        }
+        String baseKey = (upPrimary != null && !upPrimary.isEmpty())
+                ? ("hdurl:" + upPrimary)
+                : ("hdurl:" + upFallback);
+        String sizeTag = hd ? "@hd" : "@sm";
+        String key = baseKey + sizeTag;
+        Bitmap cached = CACHE.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            cb.onLoaded(cached);
+            return;
+        }
+        EXEC.execute(() -> {
+            Bitmap bmp = null;
+            if (upPrimary != null && !upPrimary.isEmpty()) {
+                bmp = loadWithDiskCache(upPrimary, maxW, maxH);
+                if (bmp == null && primaryUrl != null && !primaryUrl.equals(upPrimary)) {
+                    bmp = loadWithDiskCache(primaryUrl, maxW, maxH);
+                }
+            }
+            if (bmp == null && upFallback != null && !upFallback.isEmpty()
+                    && !upFallback.equals(upPrimary)) {
+                bmp = loadWithDiskCache(upFallback, maxW, maxH);
+                if (bmp == null && fallbackUrl != null && !fallbackUrl.equals(upFallback)) {
+                    bmp = loadWithDiskCache(fallbackUrl, maxW, maxH);
+                }
+            }
+            if (bmp == null && localPath != null && !localPath.isEmpty() && new File(localPath).exists()) {
+                bmp = decodeFileSampled(localPath, maxW, maxH);
+            }
+            if (bmp != null) {
+                CACHE.put(key, bmp);
+            }
+            final Bitmap result = bmp;
+            MAIN.post(() -> cb.onLoaded(result));
+        });
+    }
+
     static void loadFileOrUrl(String localPath, String primaryUrl, int maxW, int maxH, Callback cb) {
         loadFileOrUrl(localPath, primaryUrl, null, maxW, maxH, cb);
     }
 
     static void loadFileOrUrl(String localPath, String primaryUrl, String fallbackUrl,
                               int maxW, int maxH, Callback cb) {
+        boolean hd = maxW >= 1000;
+        String upPrimary = upgradeImageUrl(primaryUrl, hd);
+        String upFallback = upgradeImageUrl(fallbackUrl, hd);
+
         String baseKey = (localPath != null && !localPath.isEmpty())
                 ? ("file:" + localPath)
-                : ("url:" + (primaryUrl != null ? primaryUrl : ""));
-        if (baseKey.equals("url:") && (fallbackUrl == null || fallbackUrl.isEmpty())) {
+                : ("url:" + (upPrimary != null ? upPrimary : ""));
+        if (baseKey.equals("url:") && (upFallback == null || upFallback.isEmpty())) {
             cb.onLoaded(null);
             return;
         }
         // Include requested size bucket so crisp 1920px hero images never collide with 360px card thumbs
-        String sizeTag = (maxW >= 1200) ? "@hd" : "@sm";
+        String sizeTag = hd ? "@hd" : "@sm";
         String key = baseKey + sizeTag;
         Bitmap cached = CACHE.get(key);
         if (cached != null && !cached.isRecycled()) {
@@ -65,12 +143,18 @@ final class ImageLoader {
             if (localPath != null && !localPath.isEmpty() && new File(localPath).exists()) {
                 bmp = decodeFileSampled(localPath, maxW, maxH);
             }
-            if (bmp == null && primaryUrl != null && !primaryUrl.isEmpty()) {
-                bmp = loadWithDiskCache(primaryUrl, maxW, maxH);
+            if (bmp == null && upPrimary != null && !upPrimary.isEmpty()) {
+                bmp = loadWithDiskCache(upPrimary, maxW, maxH);
+                if (bmp == null && primaryUrl != null && !primaryUrl.equals(upPrimary)) {
+                    bmp = loadWithDiskCache(primaryUrl, maxW, maxH);
+                }
             }
-            if (bmp == null && fallbackUrl != null && !fallbackUrl.isEmpty()
-                    && !fallbackUrl.equals(primaryUrl)) {
-                bmp = loadWithDiskCache(fallbackUrl, maxW, maxH);
+            if (bmp == null && upFallback != null && !upFallback.isEmpty()
+                    && !upFallback.equals(upPrimary)) {
+                bmp = loadWithDiskCache(upFallback, maxW, maxH);
+                if (bmp == null && fallbackUrl != null && !fallbackUrl.equals(upFallback)) {
+                    bmp = loadWithDiskCache(fallbackUrl, maxW, maxH);
+                }
             }
             if (bmp != null) {
                 CACHE.put(key, bmp);
@@ -164,6 +248,8 @@ final class ImageLoader {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
             opts.inSampleSize = calcSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
             opts.inJustDecodeBounds = false;
+            opts.inScaled = false;
+            opts.inDither = false;
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeFile(path, opts);
         } catch (Throwable t) {
@@ -179,6 +265,8 @@ final class ImageLoader {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
             opts.inSampleSize = calcSampleSize(opts.outWidth, opts.outHeight, reqW, reqH);
             opts.inJustDecodeBounds = false;
+            opts.inScaled = false;
+            opts.inDither = false;
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
         } catch (Throwable t) {
@@ -188,7 +276,7 @@ final class ImageLoader {
 
     private static int calcSampleSize(int w, int h, int reqW, int reqH) {
         int s = 1;
-        while ((w / s) > reqW * 2 || (h / s) > reqH * 2) s *= 2;
+        while ((w / s) > reqW * 2 && (h / s) > reqH * 2) s *= 2;
         return Math.max(1, s);
     }
 }

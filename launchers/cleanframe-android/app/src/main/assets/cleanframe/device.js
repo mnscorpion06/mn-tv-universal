@@ -4,7 +4,7 @@
 
   var BRAND_PACKAGES = {
     stremio: 'com.stremio.one',
-    youtube: 'org.smarttube.stable',
+    youtube: 'com.google.android.youtube.tv',
     netflix: 'com.netflix.mediaclient',
     disneyplus: 'com.disney.disneyplus',
     primevideo: 'com.amazon.amazonvideo.livingroom',

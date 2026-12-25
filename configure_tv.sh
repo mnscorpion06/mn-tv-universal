@@ -245,7 +245,7 @@ if [[ -f "$MN_APK" ]]; then
   adb_s shell settings put secure enabled_accessibility_services ""
   adb_s shell settings put secure accessibility_enabled 0
   sleep 1
-  adb_s shell settings put secure enabled_accessibility_services com.boxhome.launcher/.BoxHomeService
+  adb_s shell settings put secure enabled_accessibility_services com.boxhome.launcher/com.boxhome.launcher.BoxHomeService
   adb_s shell settings put secure accessibility_enabled 1
   adb_s shell cmd notification allow_listener com.boxhome.launcher/com.boxhome.launcher.MediaTrackerService || true
 else

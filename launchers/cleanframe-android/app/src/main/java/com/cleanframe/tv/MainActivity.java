@@ -12,6 +12,10 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
@@ -83,21 +87,27 @@ public class MainActivity extends Activity {
                 || l.contains("movie") || l.contains("cinema");
     }
 
-    // Map Android packages to CleanFrame's built-in monochrome SVG brand marks when present on the user's TV
+    // Use crisp normalized rounded-square Android app icons across ALL installed apps so
+    // YouTube, SmartTube, Nuvio, VLC, Chrome, etc. share 100% uniform shape, size, and style.
     private static final Map<String, String> BRAND_MAP = new HashMap<>();
-    static {
-        BRAND_MAP.put("com.stremio.one", "stremio");
-        BRAND_MAP.put("org.smarttube.stable", "youtube");
-        BRAND_MAP.put("org.smarttube.beta", "youtube");
-        BRAND_MAP.put("com.google.android.youtube.tv", "youtube");
-        BRAND_MAP.put("com.netflix.ninja", "netflix");
-        BRAND_MAP.put("com.netflix.mediaclient", "netflix");
-        BRAND_MAP.put("com.disney.disneyplus", "disneyplus");
-        BRAND_MAP.put("com.amazon.amazonvideo.livingroom", "primevideo");
-        BRAND_MAP.put("com.apple.atve.androidtv.appletv", "appletv");
-        BRAND_MAP.put("com.wbd.stream", "hbomax");
-        BRAND_MAP.put("com.spotify.tv.android", "spotify");
-        BRAND_MAP.put("com.tubitv", "tubi");
+
+    private static int mediaPriorityRank(String pkg) {
+        if ("com.netflix.ninja".equals(pkg) || "com.netflix.mediaclient".equals(pkg)) return 1;
+        if ("com.nuvio.tv".equals(pkg)) return 2;
+        if ("com.stremio.one".equals(pkg)) return 3;
+        if ("org.smarttube.stable".equals(pkg) || "org.smarttube.beta".equals(pkg)) return 4;
+        if ("com.google.android.youtube.tv".equals(pkg)) return 5;
+        if ("com.amazon.amazonvideo.livingroom".equals(pkg)) return 6;
+        if ("com.disney.disneyplus".equals(pkg)) return 7;
+        if ("com.wbd.stream".equals(pkg)) return 8;
+        if ("com.plexapp.android".equals(pkg)) return 9;
+        if ("org.jellyfin.androidtv".equals(pkg)) return 10;
+        if ("org.xbmc.kodi".equals(pkg)) return 11;
+        if ("org.videolan.vlc".equals(pkg)) return 12;
+        if ("com.spotify.tv.android".equals(pkg)) return 13;
+        if ("com.rockchips.mediacenter".equals(pkg)) return 14;
+        if ("com.boxhome.launcher".equals(pkg)) return 90;
+        return isMediaApp(pkg) ? 20 : 50;
     }
 
     private WebView webView;
@@ -211,6 +221,11 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
+    /**
+     * Universal edge-to-edge rounded-square icon normalizer for CleanFrame's dock & All Apps grid:
+     * crops AdaptiveIconDrawable safe-zone borders, backs transparent glyphs on a clean dark-glass tile,
+     * and clips every icon to an identical 22% rounded square for total visual consistency.
+     */
     private byte[] renderAppIconPng(String pkg) {
         if (pkg == null || pkg.isEmpty()) return null;
         byte[] cached = iconPngCache.get(pkg);
@@ -218,15 +233,94 @@ public class MainActivity extends Activity {
         try {
             PackageManager pm = getPackageManager();
             Drawable icon = pm.getApplicationIcon(pkg);
-            int size = 128;
-            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(bmp);
-            int pad = 8;
-            icon.setBounds(pad, pad, size - pad, size - pad);
-            icon.draw(c);
+            int size = 160;
+            Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+
+            float radius = size * 0.22f;
+            Path clip = new Path();
+            clip.addRoundRect(new RectF(0f, 0f, size, size), radius, radius, Path.Direction.CW);
+            c.save();
+            c.clipPath(clip);
+
+            if (Build.VERSION.SDK_INT >= 26 && icon instanceof AdaptiveIconDrawable) {
+                AdaptiveIconDrawable aid = (AdaptiveIconDrawable) icon;
+                int inset = -Math.round(size * 0.24f);
+                Drawable bg = aid.getBackground();
+                if (bg != null) {
+                    bg.setBounds(inset, inset, size - inset, size - inset);
+                    bg.draw(c);
+                } else {
+                    c.drawColor(0xFF1A2233);
+                }
+                Drawable fg = aid.getForeground();
+                if (fg != null) {
+                    fg.setBounds(inset, inset, size - inset, size - inset);
+                    fg.draw(c);
+                }
+            } else {
+                Bitmap raw = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                Canvas rc = new Canvas(raw);
+                icon.setBounds(0, 0, size, size);
+                icon.draw(rc);
+
+                // Find tight visible bounds of non-transparent pixels
+                int minX = size, minY = size, maxX = -1, maxY = -1;
+                int[] px = new int[size * size];
+                raw.getPixels(px, 0, size, 0, 0, size, size);
+                int opaqueCount = 0;
+                for (int y = 0; y < size; y++) {
+                    int row = y * size;
+                    for (int x = 0; x < size; x++) {
+                        int a = (px[row + x] >>> 24) & 0xFF;
+                        if (a > 24) {
+                            opaqueCount++;
+                            if (x < minX) minX = x;
+                            if (x > maxX) maxX = x;
+                            if (y < minY) minY = y;
+                            if (y > maxY) maxY = y;
+                        }
+                    }
+                }
+                if (maxX >= minX && maxY >= minY) {
+                    int cw = maxX - minX + 1;
+                    int ch = maxY - minY + 1;
+                    float fillRatio = opaqueCount / (float) Math.max(1, cw * ch);
+                    if (fillRatio > 0.72f) {
+                        // Solid square icon (Nuvio, VLC, Downloader, etc.) -> fill edge-to-edge!
+                        c.drawBitmap(raw,
+                                new android.graphics.Rect(minX, minY, maxX + 1, maxY + 1),
+                                new RectF(0f, 0f, size, size),
+                                new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG));
+                    } else {
+                        // Transparent glyph (Chrome, Play Store, WifiDisplay) -> crisp centered dark-glass plate!
+                        c.drawColor(0xFF182132);
+                        int pad = Math.round(size * 0.14f);
+                        float scale = Math.min((size - 2f * pad) / cw, (size - 2f * pad) / ch);
+                        float dw = cw * scale;
+                        float dh = ch * scale;
+                        float left = (size - dw) * 0.5f;
+                        float top = (size - dh) * 0.5f;
+                        c.drawBitmap(raw,
+                                new android.graphics.Rect(minX, minY, maxX + 1, maxY + 1),
+                                new RectF(left, top, left + dw, top + dh),
+                                new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG));
+                    }
+                }
+                raw.recycle();
+            }
+            c.restore();
+
+            // Subtle crisp hairline rim for gallery polish
+            Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeWidth(2f);
+            rim.setColor(0x28FFFFFF);
+            c.drawRoundRect(new RectF(1f, 1f, size - 1f, size - 1f), radius, radius, rim);
+
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            bmp.compress(Bitmap.CompressFormat.PNG, 95, baos);
-            bmp.recycle();
+            out.compress(Bitmap.CompressFormat.PNG, 95, baos);
+            out.recycle();
             byte[] bytes = baos.toByteArray();
             iconPngCache.put(pkg, bytes);
             return bytes;
@@ -376,8 +470,7 @@ public class MainActivity extends Activity {
             String name = raw != null ? raw.toString().trim() : pkg;
             if ("com.boxhome.launcher".equals(pkg)) name = "MN TV";
             String brand = BRAND_MAP.get(pkg);
-            int rank = "com.boxhome.launcher".equals(pkg) ? 90
-                    : (isMediaApp(pkg) ? 10 : 50);
+            int rank = mediaPriorityRank(pkg);
             list.add(new AppEntry(pkg, ri.activityInfo.name, name, brand != null ? brand : "", rank));
         }
 

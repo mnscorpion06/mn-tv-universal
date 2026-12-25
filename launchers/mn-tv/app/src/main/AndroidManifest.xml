@@ -72,6 +72,15 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".MediaSyncReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.boxhome.launcher.ACTION_MEDIA_SYNC" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".BoxHomeService"
             android:directBootAware="true"

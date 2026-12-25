@@ -345,7 +345,7 @@ if (Test-Path $mnApk) {
     Invoke-Adb @("shell", "settings put secure enabled_accessibility_services ''") | Out-Null
     Invoke-Adb @("shell", "settings put secure accessibility_enabled 0") | Out-Null
     Start-Sleep -Seconds 1
-    Invoke-Adb @("shell", "settings put secure enabled_accessibility_services com.boxhome.launcher/.BoxHomeService") | Out-Null
+    Invoke-Adb @("shell", "settings put secure enabled_accessibility_services com.boxhome.launcher/com.boxhome.launcher.BoxHomeService") | Out-Null
     Invoke-Adb @("shell", "settings put secure accessibility_enabled 1") | Out-Null
     Invoke-Adb @("shell", "cmd notification allow_listener com.boxhome.launcher/com.boxhome.launcher.MediaTrackerService") | Out-Null
     Write-Host "  MN TV configured as primary Home with boot handover & Continue Watching tracker." -ForegroundColor Green

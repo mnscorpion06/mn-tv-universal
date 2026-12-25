@@ -53,8 +53,8 @@ final class AmbientGlowDrawable extends Drawable {
             lastH = h;
             basePaint.setShader(new LinearGradient(
                     0, 0, 0, h,
-                    new int[]{0xFF090D18, 0xFF0D1322, 0xFF080B14},
-                    new float[]{0f, 0.55f, 1f},
+                    new int[]{0xFF070B14, 0xFF0C1324, 0xFF060911},
+                    new float[]{0f, 0.52f, 1f},
                     Shader.TileMode.CLAMP));
             lastBuiltColor = 0;
         }
@@ -63,13 +63,13 @@ final class AmbientGlowDrawable extends Drawable {
             int r = Color.red(currentGlowColor);
             int g = Color.green(currentGlowColor);
             int b = Color.blue(currentGlowColor);
-            int c1 = Color.argb(64, r, g, b);
-            int c2 = Color.argb(26, r, g, b);
+            int c1 = Color.argb(74, r, g, b);
+            int c2 = Color.argb(28, r, g, b);
             int c3 = Color.argb(0, r, g, b);
             glowPaint.setShader(new RadialGradient(
-                    w * 0.48f, h * 0.36f, Math.max(w, h) * 0.68f,
+                    w * 0.46f, h * 0.32f, Math.max(w, h) * 0.72f,
                     new int[]{c1, c2, c3},
-                    new float[]{0f, 0.48f, 1f},
+                    new float[]{0f, 0.46f, 1f},
                     Shader.TileMode.CLAMP));
         }
     }
