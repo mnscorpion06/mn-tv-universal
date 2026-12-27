@@ -57,67 +57,65 @@ final class AppCatalog {
             {0xFFD18E0E, 0xFF7D4E04},
     };
 
-    // Official true-to-brand gradient pairs for known TV & streaming applications
+    // Official Prototype C true-to-brand full-bleed card gradients
     private static final Map<String, int[]> BRAND_GRADIENTS = new HashMap<>();
     static {
-        // SmartTube & YouTube -> Official Red
-        BRAND_GRADIENTS.put("org.smarttube.stable", new int[]{0xFFD12424, 0xFF7A1014});
-        BRAND_GRADIENTS.put("org.smarttube.beta", new int[]{0xFFD12424, 0xFF7A1014});
-        BRAND_GRADIENTS.put("com.google.android.youtube.tv", new int[]{0xFFDF1F1F, 0xFF820C0C});
+        // SmartTube & YouTube -> Official Prototype C Vivid Red
+        BRAND_GRADIENTS.put("org.smarttube.stable", new int[]{0xFFC81E24, 0xFFA4141A});
+        BRAND_GRADIENTS.put("org.smarttube.beta", new int[]{0xFFC81E24, 0xFFA4141A});
+        BRAND_GRADIENTS.put("com.google.android.youtube.tv", new int[]{0xFFE0181C, 0xFFB81014});
 
         // Stremio -> Official Royal Indigo / Purple
-        BRAND_GRADIENTS.put("com.stremio.one", new int[]{0xFF7251ED, 0xFF382285});
+        BRAND_GRADIENTS.put("com.stremio.one", new int[]{0xFF6B4AE6, 0xFF43289E});
 
-        // Nuvio TV -> Official Electric Violet / Cyan-Indigo
-        BRAND_GRADIENTS.put("com.nuvio.tv", new int[]{0xFF4B6EF5, 0xFF1F2768});
+        // Nuvio TV -> Sleek Prototype C Rich Indigo-Violet (stands out cleanly on dark navy!)
+        BRAND_GRADIENTS.put("com.nuvio.tv", new int[]{0xFF393E96, 0xFF282B6B});
 
         // Plex -> Official Warm Plex Gold / Amber
-        BRAND_GRADIENTS.put("com.plexapp.android", new int[]{0xFFE09D12, 0xFF8C5A05});
+        BRAND_GRADIENTS.put("com.plexapp.android", new int[]{0xFFE09D12, 0xFFB37608});
 
-        // VLC -> Official Cone Orange
-        BRAND_GRADIENTS.put("org.videolan.vlc", new int[]{0xFFEA6E0F, 0xFF943A04});
+        // VLC -> Official Prototype C Bright Cone Orange
+        BRAND_GRADIENTS.put("org.videolan.vlc", new int[]{0xFFF57C14, 0xFFD96008});
 
         // Kodi -> Official Kodi Cyan-Blue
-        BRAND_GRADIENTS.put("org.xbmc.kodi", new int[]{0xFF19A5DF, 0xFF0C5885});
+        BRAND_GRADIENTS.put("org.xbmc.kodi", new int[]{0xFF19A5DF, 0xFF0E74AE});
 
         // Aurora Store -> Official Aurora Cobalt Blue
-        BRAND_GRADIENTS.put("com.aurora.store", new int[]{0xFF2C80EB, 0xFF17459C});
+        BRAND_GRADIENTS.put("com.aurora.store", new int[]{0xFF2C80EB, 0xFF1A58B5});
 
-        // F-Droid -> Official F-Droid Emerald Green
-        BRAND_GRADIENTS.put("org.fdroid.fdroid", new int[]{0xFF28965A, 0xFF135232});
+        // F-Droid -> Official Prototype C Vivid Emerald Green
+        BRAND_GRADIENTS.put("org.fdroid.fdroid", new int[]{0xFF2EA45D, 0xFF218248});
 
-        // Chrome -> Official Chrome Blue
-        BRAND_GRADIENTS.put("com.android.chrome", new int[]{0xFF2D76E8, 0xFF184599});
+        // Chrome & Play Store -> Pure seamless solid white Prototype C Brand Cards!
+        BRAND_GRADIENTS.put("com.android.chrome", new int[]{0xFFFFFFFF, 0xFFFFFFFF});
+        BRAND_GRADIENTS.put("com.android.vending", new int[]{0xFFFFFFFF, 0xFFFFFFFF});
 
-        // Play Store -> Official Play Blue-Teal
-        BRAND_GRADIENTS.put("com.android.vending", new int[]{0xFF1C8CD8, 0xFF0E4D85});
-
-        // Downloader -> Official Downloader Orange
-        BRAND_GRADIENTS.put("com.esaba.downloader", new int[]{0xFFE65E12, 0xFF8F3105});
+        // Downloader -> Official Prototype C Bright Orange
+        BRAND_GRADIENTS.put("com.esaba.downloader", new int[]{0xFFF26F18, 0xFFD4520B});
 
         // M3U IPTV -> Clean Deep Emerald-Teal
-        BRAND_GRADIENTS.put("com.m3u.smartphone", new int[]{0xFF1E947A, 0xFF0F4E45});
+        BRAND_GRADIENTS.put("com.m3u.smartphone", new int[]{0xFF1E947A, 0xFF116B5A});
 
-        // Media Center / DLNA / WifiDisplay -> Official Sky / Ocean / Teal
-        BRAND_GRADIENTS.put("com.rockchips.mediacenter", new int[]{0xFF1E8CE0, 0xFF0F4C85});
-        BRAND_GRADIENTS.put("com.rockchips.dlna", new int[]{0xFF2B6CC4, 0xFF163A73});
-        BRAND_GRADIENTS.put("com.rockchip.wfd", new int[]{0xFF0E8F84, 0xFF084C48});
+        // Media Center / DLNA / WifiDisplay -> Official Prototype C Sky / Royal Blue / Teal
+        BRAND_GRADIENTS.put("com.rockchips.mediacenter", new int[]{0xFF1BA0E2, 0xFF1079BA});
+        BRAND_GRADIENTS.put("com.rockchips.dlna", new int[]{0xFF2566C8, 0xFF1A4B9E});
+        BRAND_GRADIENTS.put("com.rockchip.wfd", new int[]{0xFF0E94A0, 0xFF09707A});
 
         // Popular future streaming apps (automatically matched if installed later!)
-        BRAND_GRADIENTS.put("com.netflix.ninja", new int[]{0xFFD91921, 0xFF75080D});
-        BRAND_GRADIENTS.put("com.netflix.mediaclient", new int[]{0xFFD91921, 0xFF75080D});
-        BRAND_GRADIENTS.put("com.parsifal.starz", new int[]{0xFF00A8B5, 0xFF004E5C});
-        BRAND_GRADIENTS.put("com.starzplay.android", new int[]{0xFF00A8B5, 0xFF004E5C});
-        BRAND_GRADIENTS.put("com.starz.starzplay.android", new int[]{0xFF00A8B5, 0xFF004E5C});
-        BRAND_GRADIENTS.put("com.amazon.amazonvideo.livingroom", new int[]{0xFF009CDE, 0xFF004F7D});
-        BRAND_GRADIENTS.put("com.disney.disneyplus", new int[]{0xFF184AD6, 0xFF0A206E});
-        BRAND_GRADIENTS.put("com.wbd.stream", new int[]{0xFF1A3BE8, 0xFF0C1A75});
-        BRAND_GRADIENTS.put("org.jellyfin.androidtv", new int[]{0xFF7B4CE0, 0xFF1E6BB8});
-        BRAND_GRADIENTS.put("tv.twitch.android.app", new int[]{0xFF8C46F0, 0xFF4C1D95});
-        BRAND_GRADIENTS.put("com.spotify.tv.android", new int[]{0xFF1DB954, 0xFF0E5E2B});
-        BRAND_GRADIENTS.put("com.dazn", new int[]{0xFF2B313B, 0xFF14181F});
-        BRAND_GRADIENTS.put("com.tubitv", new int[]{0xFFFA4B2A, 0xFF9C1E10});
-        BRAND_GRADIENTS.put("tv.pluto.android", new int[]{0xFFD4AC0D, 0xFF7A5F04});
+        BRAND_GRADIENTS.put("com.netflix.ninja", new int[]{0xFFD91921, 0xFFA20D14});
+        BRAND_GRADIENTS.put("com.netflix.mediaclient", new int[]{0xFFD91921, 0xFFA20D14});
+        BRAND_GRADIENTS.put("com.parsifal.starz", new int[]{0xFF00A8B5, 0xFF007280});
+        BRAND_GRADIENTS.put("com.starzplay.android", new int[]{0xFF00A8B5, 0xFF007280});
+        BRAND_GRADIENTS.put("com.starz.starzplay.android", new int[]{0xFF00A8B5, 0xFF007280});
+        BRAND_GRADIENTS.put("com.amazon.amazonvideo.livingroom", new int[]{0xFF009CDE, 0xFF006DA6});
+        BRAND_GRADIENTS.put("com.disney.disneyplus", new int[]{0xFF184AD6, 0xFF0D2E96});
+        BRAND_GRADIENTS.put("com.wbd.stream", new int[]{0xFF1A3BE8, 0xFF0F24A6});
+        BRAND_GRADIENTS.put("org.jellyfin.androidtv", new int[]{0xFF7B4CE0, 0xFF2C6BC8});
+        BRAND_GRADIENTS.put("tv.twitch.android.app", new int[]{0xFF8C46F0, 0xFF6326C4});
+        BRAND_GRADIENTS.put("com.spotify.tv.android", new int[]{0xFF1DB954, 0xFF128A3C});
+        BRAND_GRADIENTS.put("com.dazn", new int[]{0xFF2B313B, 0xFF181C24});
+        BRAND_GRADIENTS.put("com.tubitv", new int[]{0xFFFA4B2A, 0xFFC72B14});
+        BRAND_GRADIENTS.put("tv.pluto.android", new int[]{0xFFD4AC0D, 0xFFA68106});
     }
 
     private static final Set<String> KNOWN_STREAMING = new HashSet<>(Arrays.asList(
@@ -190,43 +188,62 @@ final class AppCatalog {
     }
 
     /**
-     * Universally normalizes ANY Android/Android TV app icon into a crisp 192x192 edge-to-edge
-     * square bitmap with zero double-box padding and consistent visual weight across all apps:
-     * - AdaptiveIconDrawable: renders background + foreground cleanly zoomed to the adaptive safe zone.
-     * - Opaque square/squircle legacy icons: trims transparent margins and scales edge-to-edge.
-     * - Shaped/circular/wide transparent glyphs (YouTube, SmartTube, Chrome, DLNA): trims margins and
-     *   centers proportionally at 76% fill on a sleek unified obsidian-brand tile backdrop.
+     * Extracts a clean, borderless foreground emblem & seamlessly matched full-bleed card gradient
+     * for EVERY Android / Android TV app (Prototype C Brand Cards — ZERO inner square boxes!).
      */
-    private static Drawable normalizeSquareIcon(Context ctx, Drawable raw, int[] brandGrad) {
-        if (raw == null) return null;
+    private static final class SeamlessVisual {
+        final Drawable emblem;
+        final int[] cardGrad;
+        SeamlessVisual(Drawable emblem, int[] cardGrad) {
+            this.emblem = emblem;
+            this.cardGrad = cardGrad;
+        }
+    }
+
+    private static SeamlessVisual buildSeamlessBrandVisual(Context ctx, String pkg, Drawable raw) {
+        int[] knownGrad = (pkg != null) ? BRAND_GRADIENTS.get(pkg) : null;
+        if (raw == null) {
+            return new SeamlessVisual(null, knownGrad != null ? knownGrad : new int[]{0xFF2A3448, 0xFF1B2332});
+        }
         final int size = 192;
         try {
-            // 1. Android 8+ AdaptiveIconDrawable (Nuvio, VLC, F-Droid, Downloader, Play Store, etc.)
+            // 1. Android 8+ AdaptiveIconDrawable: extract pure foreground glyph + match adaptive background color!
             if (Build.VERSION.SDK_INT >= 26 && raw instanceof AdaptiveIconDrawable) {
                 AdaptiveIconDrawable aid = (AdaptiveIconDrawable) raw;
                 Drawable bg = aid.getBackground();
                 Drawable fg = aid.getForeground();
-                if (bg != null || fg != null) {
-                    Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-                    Canvas c = new Canvas(out);
-                    // Standard Android AdaptiveIcon uses 108dp canvas with 72dp visible center (~1.33x).
-                    // Drawing at 1.28x fills 100% of the square cleanly without clipping foreground emblems!
+                int[] grad = knownGrad;
+
+                if (bg != null) {
+                    int sampledBg = sampleSolidColor(bg);
+                    if (Color.alpha(sampledBg) > 220) {
+                        int r = Color.red(sampledBg), g = Color.green(sampledBg), b = Color.blue(sampledBg);
+                        boolean isPureWhite = (r > 236 && g > 236 && b > 236);
+                        if (isPureWhite) {
+                            grad = new int[]{0xFFFFFFFF, 0xFFFFFFFF};
+                        } else if (grad == null) {
+                            grad = new int[]{sampledBg, darkenColor(sampledBg, 0.84f)};
+                        }
+                    }
+                }
+                if (grad == null) grad = extractBrandGradient(raw);
+
+                if (fg != null) {
+                    Bitmap fgBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                    Canvas c = new Canvas(fgBmp);
                     int pad = Math.round(size * 0.14f);
-                    if (bg != null) {
-                        bg.setBounds(-pad, -pad, size + pad, size + pad);
-                        bg.draw(c);
-                    } else {
-                        drawUnifiedDarkTileBg(c, size, brandGrad);
+                    fg.setBounds(-pad, -pad, size + pad, size + pad);
+                    fg.draw(c);
+                    Bitmap trimmed = trimTransparentBounds(fgBmp, size);
+                    if (trimmed != null) {
+                        fgBmp.recycle();
+                        return new SeamlessVisual(new BitmapDrawable(ctx.getResources(), trimmed), grad);
                     }
-                    if (fg != null) {
-                        fg.setBounds(-pad, -pad, size + pad, size + pad);
-                        fg.draw(c);
-                    }
-                    return new BitmapDrawable(ctx.getResources(), out);
+                    fgBmp.recycle();
                 }
             }
 
-            // 2. Render legacy/bitmap/vector drawable to inspect its real opaque content bounds
+            // 2. Legacy / Bitmap / Vector drawable: inspect real opaque pixels & border color!
             Bitmap src = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             Canvas sc = new Canvas(src);
             raw.setBounds(0, 0, size, size);
@@ -236,8 +253,7 @@ final class AppCatalog {
             int opaquePixels = 0;
             for (int y = 0; y < size; y++) {
                 for (int x = 0; x < size; x++) {
-                    int a = Color.alpha(src.getPixel(x, y));
-                    if (a > 24) {
+                    if (Color.alpha(src.getPixel(x, y)) > 24) {
                         opaquePixels++;
                         if (x < minX) minX = x;
                         if (x > maxX) maxX = x;
@@ -248,63 +264,155 @@ final class AppCatalog {
             }
             if (maxX <= minX || maxY <= minY) {
                 src.recycle();
-                return raw;
+                return new SeamlessVisual(raw, knownGrad != null ? knownGrad : extractBrandGradient(raw));
             }
 
             int bw = maxX - minX + 1;
             int bh = maxY - minY + 1;
-            float aspect = (float) bw / (float) bh;
             float fillRatio = (float) opaquePixels / (float) (bw * bh);
 
-            Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(out);
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            // Sample 4 inset corners of the opaque box (deep enough to bypass rounded corners on DLNA/Media Center)
+            int insetX = Math.max(4, bw / 8);
+            int insetY = Math.max(4, bh / 8);
+            int[] cPx = {
+                    src.getPixel(Math.min(maxX, minX + insetX), Math.min(maxY, minY + insetY)),
+                    src.getPixel(Math.max(minX, maxX - insetX), Math.min(maxY, minY + insetY)),
+                    src.getPixel(Math.min(maxX, minX + insetX), Math.max(minY, maxY - insetY)),
+                    src.getPixel(Math.max(minX, maxX - insetX), Math.max(minY, maxY - insetY))
+            };
+            boolean cornersOpaque = true;
+            for (int px : cPx) if (Color.alpha(px) < 200) cornersOpaque = false;
+            boolean uniformSolidBg = cornersOpaque && fillRatio > 0.68f
+                    && colorsClose(cPx[0], cPx[1]) && colorsClose(cPx[2], cPx[3]);
 
-            // Filled square/squircle icon (e.g. Media Center, legacy VLC, CleanFrame, Downloader):
-            // Crop transparent margins and fill 100% edge-to-edge cleanly!
-            if (fillRatio >= 0.78f && aspect >= 0.84f && aspect <= 1.19f) {
-                int trim = Math.max(1, Math.round(Math.min(bw, bh) * 0.02f));
-                Rect srcRect = new Rect(
-                        Math.min(maxX, minX + trim),
-                        Math.min(maxY, minY + trim),
-                        Math.max(minX + 1, maxX + 1 - trim),
-                        Math.max(minY + 1, maxY + 1 - trim));
-                c.drawBitmap(src, srcRect, new Rect(0, 0, size, size), p);
-            } else {
-                // Shaped emblem / wide logo / circular badge (SmartTube, YouTube, Chrome, DLNA, WifiDisplay):
-                // Place proportionally at 76% fill inside a crisp unified dark-obsidian square tile!
-                drawUnifiedDarkTileBg(c, size, brandGrad);
-                float maxTarget = size * 0.76f;
-                float scale = Math.min(maxTarget / bw, maxTarget / bh);
-                float dw = bw * scale;
-                float dh = bh * scale;
-                float left = (size - dw) * 0.5f;
-                float top = (size - dh) * 0.5f;
-                Rect srcRect = new Rect(minX, minY, maxX + 1, maxY + 1);
-                RectF dstRect = new RectF(left, top, left + dw, top + dh);
-                c.drawBitmap(src, srcRect, dstRect, p);
+            int[] grad = knownGrad;
+            if (uniformSolidBg) {
+                int bgCol = averageColors(cPx);
+                int r = Color.red(bgCol), g = Color.green(bgCol), b = Color.blue(bgCol);
+                if (r > 234 && g > 234 && b > 234) {
+                    grad = new int[]{0xFFFFFFFF, 0xFFFFFFFF};
+                } else if (grad == null) {
+                    grad = new int[]{bgCol, darkenColor(bgCol, 0.88f)};
+                }
+                // Strip the icon's solid/gradient outer box so only the crisp white/colored foreground emblem remains!
+                Bitmap stripped = stripUniformBackground(src, minX, minY, maxX, maxY, cPx[0], cPx[2], size);
+                src.recycle();
+                if (stripped != null) {
+                    return new SeamlessVisual(new BitmapDrawable(ctx.getResources(), stripped), grad);
+                }
             }
+
+            // Transparent shaped glyph (YouTube, SmartTube, Chrome, DLNA, WifiDisplay, etc.):
+            // NEVER draw an ugly dark square box behind it — keep its clean alpha transparency directly on the brand card!
+            if (grad == null) grad = extractBrandGradient(raw);
+            Bitmap trimmed = trimTransparentBounds(src, size);
             src.recycle();
-            return new BitmapDrawable(ctx.getResources(), out);
+            if (trimmed != null) {
+                return new SeamlessVisual(new BitmapDrawable(ctx.getResources(), trimmed), grad);
+            }
+            return new SeamlessVisual(raw, grad);
         } catch (Throwable ignored) {
-            return raw;
+            return new SeamlessVisual(raw, knownGrad != null ? knownGrad : extractBrandGradient(raw));
         }
     }
 
-    private static void drawUnifiedDarkTileBg(Canvas c, int size, int[] brandGrad) {
-        int accent = (brandGrad != null && brandGrad.length > 1) ? brandGrad[1] : 0xFF1F2B46;
-        int top = blendArgb(0xFF161D2F, accent, 0.28f);
-        int bot = blendArgb(0xFF0D121F, accent, 0.18f);
-        Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bgPaint.setShader(new LinearGradient(0, 0, 0, size, top, bot, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, size, size, bgPaint);
+    private static Bitmap trimTransparentBounds(Bitmap src, int outSize) {
+        int w = src.getWidth(), h = src.getHeight();
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (Color.alpha(src.getPixel(x, y)) > 20) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX <= minX || maxY <= minY) return null;
+        int bw = maxX - minX + 1;
+        int bh = maxY - minY + 1;
+        Bitmap out = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        float target = outSize * 0.88f;
+        float sc = Math.min(target / bw, target / bh);
+        float dw = bw * sc, dh = bh * sc;
+        float left = (outSize - dw) * 0.5f, top = (outSize - dh) * 0.5f;
+        c.drawBitmap(src, new Rect(minX, minY, maxX + 1, maxY + 1),
+                new RectF(left, top, left + dw, top + dh), p);
+        return out;
     }
 
-    private static int blendArgb(int base, int tint, float ratio) {
-        int r = Math.round(Color.red(base) * (1f - ratio) + Color.red(tint) * ratio);
-        int g = Math.round(Color.green(base) * (1f - ratio) + Color.green(tint) * ratio);
-        int b = Math.round(Color.blue(base) * (1f - ratio) + Color.blue(tint) * ratio);
-        return Color.argb(255, r, g, b);
+    private static Bitmap stripUniformBackground(Bitmap src, int minX, int minY, int maxX, int maxY,
+                                                 int topBgCol, int botBgCol, int outSize) {
+        int bw = maxX - minX + 1;
+        int bh = maxY - minY + 1;
+        Bitmap work = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        int fgCount = 0;
+        for (int y = 0; y < bh; y++) {
+            float fy = (bh > 1) ? ((float) y / (bh - 1)) : 0f;
+            int bgR = Math.round(Color.red(topBgCol) * (1f - fy) + Color.red(botBgCol) * fy);
+            int bgG = Math.round(Color.green(topBgCol) * (1f - fy) + Color.green(botBgCol) * fy);
+            int bgB = Math.round(Color.blue(topBgCol) * (1f - fy) + Color.blue(botBgCol) * fy);
+            for (int x = 0; x < bw; x++) {
+                int px = src.getPixel(minX + x, minY + y);
+                int a = Color.alpha(px);
+                if (a < 20) continue;
+                int dist = Math.abs(Color.red(px) - bgR)
+                        + Math.abs(Color.green(px) - bgG)
+                        + Math.abs(Color.blue(px) - bgB);
+                if (dist <= 48) {
+                    work.setPixel(x, y, 0);
+                } else if (dist < 88) {
+                    int na = Math.round(a * ((dist - 48f) / 40f));
+                    work.setPixel(x, y, Color.argb(na, Color.red(px), Color.green(px), Color.blue(px)));
+                    fgCount++;
+                } else {
+                    work.setPixel(x, y, px);
+                    fgCount++;
+                }
+            }
+        }
+        if (fgCount < (bw * bh) * 0.03f) {
+            work.recycle();
+            return null;
+        }
+        Bitmap trimmed = trimTransparentBounds(work, outSize);
+        work.recycle();
+        return trimmed;
+    }
+
+    private static int sampleSolidColor(Drawable d) {
+        Bitmap b = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        d.setBounds(0, 0, 24, 24);
+        d.draw(c);
+        int[] pts = {b.getPixel(3, 3), b.getPixel(20, 3), b.getPixel(3, 20), b.getPixel(20, 20), b.getPixel(12, 12)};
+        b.recycle();
+        return averageColors(pts);
+    }
+
+    private static boolean colorsClose(int c1, int c2) {
+        return Math.abs(Color.red(c1) - Color.red(c2)) < 36
+                && Math.abs(Color.green(c1) - Color.green(c2)) < 36
+                && Math.abs(Color.blue(c1) - Color.blue(c2)) < 36;
+    }
+
+    private static int averageColors(int[] cols) {
+        int r = 0, g = 0, b = 0, a = 0;
+        for (int c : cols) {
+            a += Color.alpha(c); r += Color.red(c); g += Color.green(c); b += Color.blue(c);
+        }
+        int n = Math.max(1, cols.length);
+        return Color.argb(a / n, r / n, g / n, b / n);
+    }
+
+    private static int darkenColor(int col, float factor) {
+        return Color.argb(255,
+                Math.max(0, Math.min(255, Math.round(Color.red(col) * factor))),
+                Math.max(0, Math.min(255, Math.round(Color.green(col) * factor))),
+                Math.max(0, Math.min(255, Math.round(Color.blue(col) * factor))));
     }
 
     static int[] brandGradientFor(String pkg, Drawable icon) {
@@ -414,9 +522,8 @@ final class AppCatalog {
                 rawIcon = ri.activityInfo.loadIcon(pm);
             } catch (RuntimeException ignored) {
             }
-            int[] grad = brandGradientFor(pkg, rawIcon);
-            Drawable normIcon = normalizeSquareIcon(ctx, rawIcon, grad);
-            list.add(new Entry(pkg, label, launch, normIcon != null ? normIcon : rawIcon, rawIcon, grad, 0));
+            SeamlessVisual vis = buildSeamlessBrandVisual(ctx, pkg, rawIcon);
+            list.add(new Entry(pkg, label, launch, vis.emblem != null ? vis.emblem : rawIcon, rawIcon, vis.cardGrad, 0));
         }
 
         Collections.sort(list, Comparator.comparing(a -> a.label.toLowerCase()));

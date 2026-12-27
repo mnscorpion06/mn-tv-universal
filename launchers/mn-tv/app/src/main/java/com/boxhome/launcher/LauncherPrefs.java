@@ -67,7 +67,7 @@ final class LauncherPrefs {
     static void setProfileColor(Context c, int color) { sp(c).edit().putInt("profile_color", color).apply(); }
 
     static String launcherStyleName(String k) {
-        return "MN TV v4.0";
+        return "MN TV Cinema";
     }
 
     static boolean isNavSoundsEnabled(Context c) { return sp(c).getBoolean("nav_sounds", true); }
