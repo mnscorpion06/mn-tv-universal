@@ -13,8 +13,6 @@ final class LauncherPrefs {
 
     // Launcher Styles
     static final String STYLE_CINEMA = "cinema";        // MN TV Cinema (Hero + Apps + Featured + CW)
-    static final String STYLE_HOMEOS = "homeos";        // HomeOS Editorial (Pic 1: Nordic mountain greeting + 6 cards)
-    static final String STYLE_ZEN = "zen";              // Zen Minimal (Pic 2: Red mountain art + hairline + floating circle dock)
 
     // Icon Styles
     static final String ICON_BRAND = "brand";           // Vibrant brand-colored cards + glass icon badge
@@ -40,8 +38,8 @@ final class LauncherPrefs {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static String getLauncherStyle(Context c) { return sp(c).getString("launcher_style", STYLE_CINEMA); }
-    static void setLauncherStyle(Context c, String v) { sp(c).edit().putString("launcher_style", v).apply(); }
+    static String getLauncherStyle(Context c) { return STYLE_CINEMA; }
+    static void setLauncherStyle(Context c, String v) { sp(c).edit().putString("launcher_style", STYLE_CINEMA).apply(); }
 
     static String getIconStyle(Context c) { return sp(c).getString("icon_style", ICON_BRAND); }
     static void setIconStyle(Context c, String v) { sp(c).edit().putString("icon_style", v).apply(); }
@@ -69,10 +67,14 @@ final class LauncherPrefs {
     static void setProfileColor(Context c, int color) { sp(c).edit().putInt("profile_color", color).apply(); }
 
     static String launcherStyleName(String k) {
-        if (STYLE_HOMEOS.equals(k)) return "HomeOS Editorial";
-        if (STYLE_ZEN.equals(k)) return "Zen Minimal";
-        return "MN TV Cinema";
+        return "MN TV v4.0";
     }
+
+    static boolean isNavSoundsEnabled(Context c) { return sp(c).getBoolean("nav_sounds", true); }
+    static void setNavSoundsEnabled(Context c, boolean v) { sp(c).edit().putBoolean("nav_sounds", v).apply(); }
+
+    static boolean isV4OnboardingDone(Context c) { return sp(c).getBoolean("v4_onboarding_done", false); }
+    static void setV4OnboardingDone(Context c, boolean v) { sp(c).edit().putBoolean("v4_onboarding_done", v).apply(); }
 
     static String iconStyleName(String k) {
         if (ICON_DARK_GLASS.equals(k)) return "Dark Glass";

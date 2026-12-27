@@ -51,67 +51,82 @@ final class ScenicBackdropDrawable extends Drawable {
     }
 
     private void drawNordic(Canvas c, int w, int h) {
-        // Dusk sky gradient with warm horizon amber glow
+        float horizonY = h * 0.55f;
+
+        // 1. Seamless full-height Nordic twilight gradient (sky -> fjord water -> midnight obsidian dock)
         p.setAlpha(255);
-        p.setShader(new LinearGradient(0, 0, 0, h * 0.62f,
-                new int[]{0xFF0D1829, 0xFF1F3248, 0xFF475361, 0xFF7D6357},
-                new float[]{0f, 0.42f, 0.78f, 1f}, Shader.TileMode.CLAMP));
+        p.setShader(new LinearGradient(0, 0, 0, h,
+                new int[]{0xFF0A1424, 0xFF17293D, 0xFF2D4054, 0xFF56555E, 0xFF172536, 0xFF0B121D, 0xFF060910, 0xFF05070C},
+                new float[]{0f, 0.16f, 0.34f, 0.50f, 0.56f, 0.68f, 0.84f, 1f}, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, p);
 
-        // Soft warm sunset glow center-right behind peaks
-        p.setShader(new RadialGradient(w * 0.64f, h * 0.36f, w * 0.38f,
-                new int[]{0x66E89F6B, 0x229C6A5B, 0x00000000},
+        // Full-canvas soft warm dusk glow behind upper-right peaks (zero clipped rect edge!)
+        p.setShader(new RadialGradient(w * 0.63f, h * 0.28f, w * 0.44f,
+                new int[]{0x58E8A572, 0x2299705E, 0x00000000},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+
+        // 2. Far misty alpine mountain range
+        p.setShader(new LinearGradient(0, h * 0.15f, 0, horizonY,
+                new int[]{0xFF25374B, 0xFF1A293B, 0xFF132030},
                 new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w, h * 0.68f, p);
+        Path farRange = new Path();
+        farRange.moveTo(0, horizonY + h * 0.02f);
+        farRange.lineTo(0, h * 0.45f);
+        farRange.lineTo(w * 0.12f, h * 0.39f);
+        farRange.lineTo(w * 0.24f, h * 0.43f);
+        farRange.lineTo(w * 0.41f, h * 0.36f);
+        farRange.lineTo(w * 0.53f, h * 0.27f);
+        farRange.lineTo(w * 0.60f, h * 0.32f);
+        farRange.lineTo(w * 0.66f, h * 0.23f);
+        farRange.lineTo(w * 0.75f, h * 0.30f);
+        farRange.lineTo(w * 0.87f, h * 0.13f);
+        farRange.lineTo(w, h * 0.25f);
+        farRange.lineTo(w, horizonY + h * 0.02f);
+        farRange.close();
+        c.drawPath(farRange, p);
 
-        // Distant mountain range
-        p.setShader(null);
-        p.setColor(0xFF1C293B);
-        Path m1 = new Path();
-        m1.moveTo(0, h * 0.52f);
-        m1.lineTo(w * 0.16f, h * 0.40f);
-        m1.lineTo(w * 0.30f, h * 0.46f);
-        m1.lineTo(w * 0.48f, h * 0.34f);
-        m1.lineTo(w * 0.60f, h * 0.42f);
-        m1.lineTo(w * 0.78f, h * 0.24f);
-        m1.lineTo(w * 0.88f, h * 0.14f);
-        m1.lineTo(w, h * 0.28f);
-        m1.lineTo(w, h * 0.62f);
-        m1.lineTo(0, h * 0.62f);
-        m1.close();
-        c.drawPath(m1, p);
+        // 3. Near steep alpine fjord range on the right
+        p.setShader(new LinearGradient(w * 0.48f, h * 0.08f, w * 0.90f, horizonY,
+                new int[]{0xFF1A2A3D, 0xFF111D2C, 0xFF0C1521},
+                new float[]{0f, 0.58f, 1f}, Shader.TileMode.CLAMP));
+        Path midRange = new Path();
+        midRange.moveTo(w * 0.36f, horizonY + h * 0.02f);
+        midRange.lineTo(w * 0.48f, h * 0.41f);
+        midRange.lineTo(w * 0.57f, h * 0.33f);
+        midRange.lineTo(w * 0.65f, h * 0.25f);
+        midRange.lineTo(w * 0.73f, h * 0.37f);
+        midRange.lineTo(w * 0.83f, h * 0.18f);
+        midRange.lineTo(w * 0.89f, h * 0.08f);
+        midRange.lineTo(w * 0.95f, h * 0.19f);
+        midRange.lineTo(w, h * 0.14f);
+        midRange.lineTo(w, horizonY + h * 0.02f);
+        midRange.close();
+        c.drawPath(midRange, p);
 
-        // Near steep fjord peaks (right & left silhouettes)
-        p.setColor(0xFF101B29);
-        Path m2 = new Path();
-        m2.moveTo(w * 0.52f, h * 0.58f);
-        m2.lineTo(w * 0.68f, h * 0.30f);
-        m2.lineTo(w * 0.75f, h * 0.37f);
-        m2.lineTo(w * 0.87f, h * 0.12f);
-        m2.lineTo(w * 0.94f, h * 0.24f);
-        m2.lineTo(w, h * 0.16f);
-        m2.lineTo(w, h * 0.62f);
-        m2.lineTo(w * 0.52f, h * 0.62f);
-        m2.close();
-        c.drawPath(m2, p);
-
-        // Valley mist band
-        p.setShader(new LinearGradient(0, h * 0.45f, 0, h * 0.64f,
-                new int[]{0x00809AB5, 0x40A6B8CC, 0x15101824},
+        // 4. Full-canvas atmospheric valley mist (never hard-clipped at top or bottom!)
+        p.setShader(new RadialGradient(w * 0.66f, horizonY - h * 0.02f, w * 0.34f,
+                new int[]{0x2E9EB6CC, 0x10667E96, 0x00000000},
                 new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(0, h * 0.45f, w, h * 0.64f, p);
+        c.drawRect(0, 0, w, h, p);
 
-        // Dark reflective fjord water transitioning smoothly to deep dark dock area
-        p.setShader(new LinearGradient(0, h * 0.56f, 0, h,
-                new int[]{0xFF172738, 0xFF0E1722, 0xFF070A10, 0xFF05070C},
-                new float[]{0f, 0.34f, 0.68f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(0, h * 0.56f, w, h, p);
+        // 5. Calm reflective fjord water melting smoothly into obsidian dock below
+        p.setShader(new LinearGradient(0, horizonY - h * 0.03f, 0, h,
+                new int[]{0x00132030, 0xD8152333, 0xF50E1826, 0xFF080D16, 0xFF05080E, 0xFF05070C},
+                new float[]{0f, 0.08f, 0.24f, 0.48f, 0.74f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, horizonY - h * 0.03f, w, h, p);
 
-        // Subtle left-side scrim for crisp white editorial greeting
-        p.setShader(new LinearGradient(0, 0, w * 0.56f, 0,
-                new int[]{0xAA070B12, 0x45070B12, 0x00070B12},
-                new float[]{0f, 0.65f, 1f}, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w * 0.56f, h, p);
+        // Soft warm dusk glow reflected gently across fjord water (full-canvas radial, zero hard edge!)
+        p.setShader(new RadialGradient(w * 0.64f, horizonY + h * 0.09f, w * 0.28f,
+                new int[]{0x24CE966A, 0x0C4E6275, 0x00000000},
+                new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+
+        // 6. Soft left editorial vignette for ultra-crisp white greeting & date typography
+        p.setShader(new LinearGradient(0, 0, w * 0.54f, 0,
+                new int[]{0x9E060A11, 0x42060A11, 0x00060A11},
+                new float[]{0f, 0.64f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w * 0.54f, h, p);
     }
 
     private void drawZenArt(Canvas c, int w, int h) {

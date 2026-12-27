@@ -52,35 +52,22 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: gradle --no-daemon assembleRelease --console=plain
 
-      - name: Build CleanFrame for Android TV (Backup Launcher)
-        working-directory: launchers/cleanframe-android
-        env:
-          SIGNING_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease --console=plain
-
       - name: Clean temporary keystore file
         if: always()
         run: rm -f /tmp/mn-tv-release.jks
 
-      - name: Package release APKs and generate OTA update.json
+      - name: Package release APK and generate OTA update.json
         env:
           REPO_SLUG: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           mkdir -p dist
           cp launchers/mn-tv/app/build/outputs/apk/release/app-release.apk dist/MN-TV-universal.apk
-          cp launchers/cleanframe-android/app/build/outputs/apk/release/app-release.apk dist/CleanFrame-AndroidTV.apk
 
           MN_CODE=$(grep -oP "versionCode\s+\K[0-9]+" launchers/mn-tv/app/build.gradle)
           MN_NAME=$(grep -oP "versionName\s+'\K[^']+" launchers/mn-tv/app/build.gradle)
-          CF_CODE=$(grep -oP "versionCode\s+\K[0-9]+" launchers/cleanframe-android/app/build.gradle)
-          CF_NAME=$(grep -oP "versionName\s+'\K[^']+" launchers/cleanframe-android/app/build.gradle)
 
           MN_SHA=$(sha256sum dist/MN-TV-universal.apk | awk '{print $1}')
-          CF_SHA=$(sha256sum dist/CleanFrame-AndroidTV.apk | awk '{print $1}')
           NOW_UTC=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           BASE_URL="https://github.com/${REPO_SLUG}/releases/download/${REF_NAME}"
 
@@ -88,20 +75,13 @@ jobs:
           {
             "releaseTag": "${REF_NAME}",
             "publishedAt": "${NOW_UTC}",
-            "changelog": "Release ${REF_NAME}: MN TV v${MN_NAME} and CleanFrame v${CF_NAME} with stability and performance improvements.",
+            "changelog": "MN TV v${MN_NAME} (Prototype C): New white-pill top bar with inline Search & Settings, smooth cross-dissolve tab transitions, tactile 1.10x focus zoom, navigation sound effects, new Welcome boot screen, interactive First-Run Setup Guide, real-time Nuvio sync, and Feedback QR.",
             "mnTv": {
               "packageName": "com.boxhome.launcher",
               "versionCode": ${MN_CODE},
               "versionName": "${MN_NAME}",
               "apkUrl": "${BASE_URL}/MN-TV-universal.apk",
               "sha256": "${MN_SHA}"
-            },
-            "cleanFrame": {
-              "packageName": "com.cleanframe.tv",
-              "versionCode": ${CF_CODE},
-              "versionName": "${CF_NAME}",
-              "apkUrl": "${BASE_URL}/CleanFrame-AndroidTV.apk",
-              "sha256": "${CF_SHA}"
             }
           }
           EOF
@@ -115,7 +95,6 @@ jobs:
           name: mn-tv-universal-release
           path: |
             dist/MN-TV-universal.apk
-            dist/CleanFrame-AndroidTV.apk
             dist/update.json
 
       - name: Publish GitHub Release on version tags
@@ -124,6 +103,5 @@ jobs:
         with:
           files: |
             dist/MN-TV-universal.apk
-            dist/CleanFrame-AndroidTV.apk
             dist/update.json
           generate_release_notes: true

@@ -103,9 +103,6 @@ final class AppCatalog {
         BRAND_GRADIENTS.put("com.rockchips.dlna", new int[]{0xFF2B6CC4, 0xFF163A73});
         BRAND_GRADIENTS.put("com.rockchip.wfd", new int[]{0xFF0E8F84, 0xFF084C48});
 
-        // CleanFrame -> Red Fuji Terracotta to Cerulean
-        BRAND_GRADIENTS.put("com.cleanframe.tv", new int[]{0xFFC9593B, 0xFF1A4E6E});
-
         // Popular future streaming apps (automatically matched if installed later!)
         BRAND_GRADIENTS.put("com.netflix.ninja", new int[]{0xFFD91921, 0xFF75080D});
         BRAND_GRADIENTS.put("com.netflix.mediaclient", new int[]{0xFFD91921, 0xFF75080D});
@@ -362,7 +359,6 @@ final class AppCatalog {
     }
 
     static String resolveAppName(Context ctx, String pkg) {
-        if ("com.cleanframe.tv".equals(pkg)) return "CleanFrame";
         try {
             PackageManager pm = ctx.getPackageManager();
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
@@ -374,7 +370,7 @@ final class AppCatalog {
     }
 
     static boolean isStreamingOrMediaApp(String pkg) {
-        if (pkg == null || "com.cleanframe.tv".equals(pkg)) return false;
+        if (pkg == null) return false;
         if (KNOWN_STREAMING.contains(pkg)) return true;
         String lower = pkg.toLowerCase();
         return lower.contains("video") || lower.contains("tv") || lower.contains("stream")
@@ -407,7 +403,6 @@ final class AppCatalog {
             ResolveInfo ri = e.getValue();
             CharSequence rawLabel = ri.loadLabel(pm);
             String label = rawLabel != null ? rawLabel.toString().trim() : pkg;
-            if (pkg.equals("com.cleanframe.tv")) label = "CleanFrame";
 
             Intent launch = new Intent(Intent.ACTION_MAIN);
             launch.addCategory(Intent.CATEGORY_LAUNCHER);

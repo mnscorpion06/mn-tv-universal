@@ -27,7 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Built-in Over-The-Air (OTA) Update Manager for MN TV & CleanFrame.
+ * Built-in Over-The-Air (OTA) Update Manager for MN TV.
  * Checks GitHub Releases (update.json) over HTTPS, verifies SHA-256 integrity,
  * shows a clear output dialog whether an update is available or already up to date,
  * and hands verified release APKs directly to Android's system PackageInstaller.
@@ -144,8 +144,6 @@ final class UpdateManager {
 
                 ReleaseEntry mnUpdate = parseIfNewer(appCtx, "MN TV", "com.boxhome.launcher",
                         root.optJSONObject("mnTv"), notes);
-                ReleaseEntry cfUpdate = parseIfNewer(appCtx, "CleanFrame", "com.cleanframe.tv",
-                        root.optJSONObject("cleanFrame"), notes);
 
                 MAIN.post(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
@@ -154,13 +152,7 @@ final class UpdateManager {
                             status.onStatus("Update available: MN TV v" + mnUpdate.versionName
                                     + " (" + releaseTag + ")");
                         }
-                        showUpdateDialog(activity, releaseTag, mnUpdate, cfUpdate, feedback);
-                    } else if (cfUpdate != null) {
-                        if (status != null) {
-                            status.onStatus("Update available: CleanFrame v" + cfUpdate.versionName
-                                    + " (" + releaseTag + ")");
-                        }
-                        showUpdateDialog(activity, releaseTag, cfUpdate, null, feedback);
+                        showUpdateDialog(activity, releaseTag, mnUpdate, null, feedback);
                     } else {
                         String mnVer = getInstalledVersionName(appCtx, "com.boxhome.launcher");
                         if (status != null) {
@@ -238,18 +230,12 @@ final class UpdateManager {
                                            FeedbackSink feedback, StatusSink status) {
         String mnName = getInstalledVersionName(appCtx, "com.boxhome.launcher");
         int mnCode = getInstalledVersionCode(appCtx, "com.boxhome.launcher");
-        String cfName = getInstalledVersionName(appCtx, "com.cleanframe.tv");
-        int cfCode = getInstalledVersionCode(appCtx, "com.cleanframe.tv");
 
         StringBuilder msg = new StringBuilder();
         msg.append("No new updates are available right now.\n\n");
         msg.append("Installed on this TV:\n");
         msg.append("• MN TV: v").append(mnName != null ? mnName : "?")
                 .append(" (build ").append(mnCode).append(")\n");
-        if (cfCode >= 0) {
-            msg.append("• CleanFrame: v").append(cfName != null ? cfName : "?")
-                    .append(" (build ").append(cfCode).append(")\n");
-        }
         msg.append("\nLatest GitHub Release checked: ").append(releaseTag);
 
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)

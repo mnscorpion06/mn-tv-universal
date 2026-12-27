@@ -23,13 +23,12 @@ import java.util.Set;
  * - Automatically discovers stock/OEM Home launchers on ANY TV model (Google TV, Android TV,
  *   Rockchip, Amlogic, Allwinner, Xiaomi, TCL, Hisense, Sony, Fire TV) and redirects them to MN TV
  *   on boot, wake, and Home press — without disabling stock launchers (preventing soft-bricks).
- * - Never interferes with MN TV or approved backup launchers (CleanFrame).
+ * - Never interferes with MN TV.
  */
 public class BoxHomeService extends AccessibilityService {
 
     private static final Set<String> ALLOWED_LAUNCHERS = new HashSet<>(Arrays.asList(
-            "com.boxhome.launcher",
-            "com.cleanframe.tv"
+            "com.boxhome.launcher"
     ));
 
     private static final Set<String> KNOWN_STOCK_LAUNCHERS = new HashSet<>(Arrays.asList(
