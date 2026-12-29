@@ -11,8 +11,8 @@ import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
-import android.os.UserManager;
 import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -24,14 +24,26 @@ import java.util.Set;
 /**
  * Universal Android TV / Google TV / Fire TV / OEM Smart TV / AOSP Home Redirect Service:
  * - Automatically discovers stock/OEM Home launchers on ANY TV firmware and redirects them to MN TV
- *   on boot, wake, and Home press — without disabling stock launchers (preventing soft-bricks).
- * - Android 8.0 (API 26) through Android 15 (API 35) safe (RECEIVER_NOT_EXPORTED + Direct Boot).
- * - Respects user-selected optional secondary launcher (com.sid.tvos) when explicitly chosen.
+ *   when the user is actively using the TV — without disabling stock launchers (preventing bricks).
+ * - STRICT POWER-OFF / SLEEP SAFETY: Tracks ACTION_SCREEN_OFF / ACTION_SCREEN_ON and verifies
+ *   PowerManager.isInteractive() before ANY redirect. Cancels all pending callbacks immediately on
+ *   screen-off so turning the device off with the remote Power button NEVER wakes it back up.
+ * - Android 8.0 (API 26) through Android 15 (API 35) safe (RECEIVER_NOT_EXPORTED).
  */
 public class BoxHomeService extends AccessibilityService {
 
     private static final Set<String> ALLOWED_LAUNCHERS = new HashSet<>(Arrays.asList(
             "com.boxhome.launcher"
+    ));
+
+    private static final Set<String> IGNORED_SYSTEM_PACKAGES = new HashSet<>(Arrays.asList(
+            "com.android.systemui",
+            "android",
+            "com.android.settings",
+            "com.android.tv.settings",
+            "com.android.dreams.basic",
+            "com.android.dreams.phototable",
+            "com.google.android.backdrop"
     ));
 
     private static final Set<String> KNOWN_STOCK_LAUNCHERS = new HashSet<>(Arrays.asList(
@@ -62,10 +74,10 @@ public class BoxHomeService extends AccessibilityService {
 
     private final Set<String> detectedStockLaunchers = new HashSet<>(KNOWN_STOCK_LAUNCHERS);
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private BroadcastReceiver unlockReceiver;
-    private BroadcastReceiver screenOnReceiver;
+    private BroadcastReceiver screenStateReceiver;
     private long lastRedirectUptime;
     private volatile String currentTopPackage = "";
+    private volatile boolean isScreenOn = true;
 
     static boolean isServiceEnabled(Context ctx) {
         if (ctx == null) return false;
@@ -84,6 +96,15 @@ public class BoxHomeService extends AccessibilityService {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    private boolean isDeviceInteractive() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     @SuppressWarnings("UnspecifiedRegisterReceiverFlag")
@@ -108,23 +129,48 @@ public class BoxHomeService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        isScreenOn = isDeviceInteractive();
         discoverStockLaunchers();
-        UserManager users = getSystemService(UserManager.class);
-        if (users != null && !users.isUserUnlocked()) {
-            unlockReceiver = new BroadcastReceiver() {
+
+        if (screenStateReceiver == null) {
+            screenStateReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
-                    unregisterUnlock();
-                    onReady();
+                    if (intent == null) return;
+                    String action = intent.getAction();
+                    if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                        // User pressed Power Off / device entered sleep: stop ALL redirects immediately!
+                        isScreenOn = false;
+                        handler.removeCallbacksAndMessages(null);
+                    } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                        // User turned the device back ON: only redirect if a stock OEM launcher is visibly on top
+                        isScreenOn = true;
+                        handler.removeCallbacksAndMessages(null);
+                        handler.postDelayed(() -> {
+                            if (isScreenOn && isDeviceInteractive()
+                                    && detectedStockLaunchers.contains(currentTopPackage)
+                                    && !isSecondaryLauncherAllowed(currentTopPackage)) {
+                                launchMnTv(true);
+                            }
+                        }, 450);
+                    }
                 }
             };
-            registerReceiverCompat(unlockReceiver, new IntentFilter(Intent.ACTION_USER_UNLOCKED));
-            if (users.isUserUnlocked()) {
-                unregisterUnlock();
-                onReady();
-            }
-        } else {
-            onReady();
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            registerReceiverCompat(screenStateReceiver, filter);
+        }
+
+        // Only perform boot handover when the screen is actually ON (never wake a sleeping box)
+        if (isScreenOn && isDeviceInteractive() && SystemClock.uptimeMillis() < 90_000L) {
+            handler.postDelayed(() -> {
+                if (isScreenOn && isDeviceInteractive()
+                        && detectedStockLaunchers.contains(currentTopPackage)
+                        && !isSecondaryLauncherAllowed(currentTopPackage)) {
+                    launchMnTv(true);
+                }
+            }, 1200);
         }
     }
 
@@ -142,57 +188,11 @@ public class BoxHomeService extends AccessibilityService {
                 String pkg = ri.activityInfo.packageName;
                 if (pkg != null && !ALLOWED_LAUNCHERS.contains(pkg)
                         && !LauncherPrefs.PKG_TVOS.equals(pkg)
-                        && !"android".equals(pkg) && !"com.android.settings".equals(pkg)) {
+                        && !IGNORED_SYSTEM_PACKAGES.contains(pkg)) {
                     detectedStockLaunchers.add(pkg);
                 }
             }
         } catch (Throwable ignored) {
-        }
-    }
-
-    private void onReady() {
-        if (screenOnReceiver == null) {
-            screenOnReceiver = new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context context, Intent intent) {
-                    if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
-                        handler.postDelayed(() -> {
-                            if (detectedStockLaunchers.contains(currentTopPackage)
-                                    || currentTopPackage.isEmpty()) {
-                                launchMnTv(true);
-                            }
-                        }, 350);
-                    }
-                }
-            };
-            registerReceiverCompat(screenOnReceiver, new IntentFilter(Intent.ACTION_SCREEN_ON));
-        }
-        scheduleBootHandover();
-    }
-
-    private void scheduleBootHandover() {
-        if (SystemClock.uptimeMillis() < 90_000L) {
-            launchMnTv(true);
-            handler.postDelayed(() -> {
-                if (detectedStockLaunchers.contains(currentTopPackage) || currentTopPackage.isEmpty()) {
-                    launchMnTv(true);
-                }
-            }, 1200);
-            handler.postDelayed(() -> {
-                if (detectedStockLaunchers.contains(currentTopPackage) || currentTopPackage.isEmpty()) {
-                    launchMnTv(true);
-                }
-            }, 3000);
-        }
-    }
-
-    private void unregisterUnlock() {
-        if (unlockReceiver != null) {
-            try {
-                unregisterReceiver(unlockReceiver);
-            } catch (RuntimeException ignored) {
-            }
-            unlockReceiver = null;
         }
     }
 
@@ -201,12 +201,17 @@ public class BoxHomeService extends AccessibilityService {
         if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return;
         }
+        // Never react to window events while the device is turned off / sleeping!
+        if (!isScreenOn || !isDeviceInteractive()) {
+            return;
+        }
         CharSequence pkg = event.getPackageName();
         if (pkg == null) return;
         String pkgName = pkg.toString();
-        if (!"com.android.systemui".equals(pkgName)) {
-            currentTopPackage = pkgName;
+        if (IGNORED_SYSTEM_PACKAGES.contains(pkgName)) {
+            return;
         }
+        currentTopPackage = pkgName;
         if (isSecondaryLauncherAllowed(pkgName)) return;
         if (detectedStockLaunchers.contains(pkgName) && !ALLOWED_LAUNCHERS.contains(pkgName)) {
             launchMnTv(false);
@@ -214,8 +219,10 @@ public class BoxHomeService extends AccessibilityService {
     }
 
     private void launchMnTv(boolean bypassDebounce) {
+        // Hard guard: NEVER start an Activity while screen is off or device is non-interactive!
+        if (!isScreenOn || !isDeviceInteractive()) return;
         long now = SystemClock.uptimeMillis();
-        if (!bypassDebounce && (now - lastRedirectUptime < 450L)) return;
+        if (!bypassDebounce && (now - lastRedirectUptime < 500L)) return;
         lastRedirectUptime = now;
         try {
             Intent home = new Intent(Intent.ACTION_MAIN);
@@ -236,13 +243,12 @@ public class BoxHomeService extends AccessibilityService {
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
-        unregisterUnlock();
-        if (screenOnReceiver != null) {
+        if (screenStateReceiver != null) {
             try {
-                unregisterReceiver(screenOnReceiver);
+                unregisterReceiver(screenStateReceiver);
             } catch (RuntimeException ignored) {
             }
-            screenOnReceiver = null;
+            screenStateReceiver = null;
         }
         super.onDestroy();
     }

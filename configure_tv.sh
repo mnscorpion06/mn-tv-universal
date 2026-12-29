@@ -7,7 +7,6 @@ TARGET=""
 PROFILE_OVERRIDE=""
 DRY_RUN=0
 SKIP_DEBLOAT=0
-INCLUDE_BACKUP=0
 AUTO_YES=0
 
 usage() {
@@ -17,7 +16,6 @@ Usage: ./configure_tv.sh [options]
   -p, --profile <id>         Force a specific profile from profiles/<id>.conf
   -n, --dry-run              Detect hardware & preview actions without changing TV
       --skip-debloat         Skip disabling bloatware packages
-      --include-backup       Also install optional CleanFrame backup launcher
   -y, --yes                  Skip interactive confirmation prompt
   -h, --help                 Show this help
 EOF
@@ -29,8 +27,6 @@ while [[ $# -gt 0 ]]; do
     -p|--profile) PROFILE_OVERRIDE="$2"; shift 2 ;;
     -n|--dry-run) DRY_RUN=1; shift ;;
     --skip-debloat) SKIP_DEBLOAT=1; shift ;;
-    --include-backup) INCLUDE_BACKUP=1; shift ;;
-    --skip-backup) INCLUDE_BACKUP=0; shift ;;
     -y|--yes) AUTO_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1"; usage; exit 1 ;;
@@ -174,10 +170,9 @@ echo "  Background restrictions    : ${#TO_RESTRICT[@]}"
 for p in "${TO_RESTRICT[@]}"; do echo "    - $p"; done
 echo "  UI animation scale         : ${ANIM_SCALE}x"
 
-MN_APK="$REPO_ROOT/dist/MN-TV-universal.apk"
+MN_APK="$REPO_ROOT/MN-TV-universal.apk"
+[[ -f "$MN_APK" ]] || MN_APK="$REPO_ROOT/dist/MN-TV-universal.apk"
 [[ -f "$MN_APK" ]] || MN_APK="$REPO_ROOT/launchers/mn-tv/app/build/outputs/apk/release/app-release.apk"
-CF_APK="$REPO_ROOT/dist/CleanFrame-AndroidTV.apk"
-[[ -f "$CF_APK" ]] || CF_APK="$REPO_ROOT/launchers/cleanframe-android/app/build/outputs/apk/release/app-release.apk"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo ""
@@ -195,11 +190,15 @@ ORIG_TR="$(adb_s shell settings get global transition_animation_scale | tr -d '\
 ORIG_ANIM="$(adb_s shell settings get global animator_duration_scale | tr -d '\r')"
 ORIG_A11Y="$(adb_s shell settings get secure enabled_accessibility_services | tr -d '\r')"
 ORIG_A11Y_ON="$(adb_s shell settings get secure accessibility_enabled | tr -d '\r')"
+ORIG_STAY_ON="$(adb_s shell settings get global stay_on_while_plugged_in | tr -d '\r')"
+ORIG_CEC_WAKE="$(adb_s shell settings get global hdmi_control_auto_wakeup_enabled | tr -d '\r')"
 [[ "$ORIG_WIN" == "null" || -z "$ORIG_WIN" ]] && ORIG_WIN="1.0"
 [[ "$ORIG_TR" == "null" || -z "$ORIG_TR" ]] && ORIG_TR="1.0"
 [[ "$ORIG_ANIM" == "null" || -z "$ORIG_ANIM" ]] && ORIG_ANIM="1.0"
 [[ "$ORIG_A11Y" == "null" ]] && ORIG_A11Y=""
 [[ "$ORIG_A11Y_ON" == "null" || -z "$ORIG_A11Y_ON" ]] && ORIG_A11Y_ON="0"
+[[ "$ORIG_STAY_ON" == "null" || -z "$ORIG_STAY_ON" ]] && ORIG_STAY_ON="0"
+[[ "$ORIG_CEC_WAKE" == "null" || -z "$ORIG_CEC_WAKE" ]] && ORIG_CEC_WAKE="0"
 
 printf '%s\n' "$ENABLED_PKGS" > "$BACKUP_DIR/enabled_packages.txt"
 RESTORE_SH="$BACKUP_DIR/restore_${SAFE_MODEL}.sh"
@@ -215,6 +214,8 @@ RESTORE_SH="$BACKUP_DIR/restore_${SAFE_MODEL}.sh"
   echo "adb -s \"\$TARGET\" shell settings put global animator_duration_scale $ORIG_ANIM"
   echo "adb -s \"\$TARGET\" shell settings put secure enabled_accessibility_services '$ORIG_A11Y'"
   echo "adb -s \"\$TARGET\" shell settings put secure accessibility_enabled $ORIG_A11Y_ON"
+  echo "adb -s \"\$TARGET\" shell settings put global stay_on_while_plugged_in $ORIG_STAY_ON"
+  echo "adb -s \"\$TARGET\" shell settings put global hdmi_control_auto_wakeup_enabled $ORIG_CEC_WAKE"
   echo "adb -s \"\$TARGET\" shell cmd package set-home-activity '$DEFAULT_HOME' || true"
   echo "echo 'Restore complete.'"
 } > "$RESTORE_SH"
@@ -235,13 +236,15 @@ done
 adb_s shell settings put global window_animation_scale "$ANIM_SCALE"
 adb_s shell settings put global transition_animation_scale "$ANIM_SCALE"
 adb_s shell settings put global animator_duration_scale "$ANIM_SCALE"
+# Ensure device stays completely OFF when user presses Power button on remote (never auto-wake!)
+adb_s shell settings put global stay_on_while_plugged_in 0
+adb_s shell settings put global hdmi_control_auto_wakeup_enabled 0
 adb_s shell pm trim-caches 512M || true
 
 if [[ -f "$MN_APK" ]]; then
   adb_s install -r "$MN_APK"
-  adb_s shell cmd package compile -m speed -f com.boxhome.launcher || true
+  adb_s shell cmd package compile -m speed-profile -f com.boxhome.launcher || true
   adb_s shell dumpsys deviceidle whitelist +com.boxhome.launcher || true
-  adb_s shell appops set com.boxhome.launcher SYSTEM_ALERT_WINDOW allow || true
   adb_s shell cmd package set-home-activity com.boxhome.launcher/.MainActivity || true
   adb_s shell settings put secure enabled_accessibility_services ""
   adb_s shell settings put secure accessibility_enabled 0
@@ -251,12 +254,6 @@ if [[ -f "$MN_APK" ]]; then
   adb_s shell cmd notification allow_listener com.boxhome.launcher/com.boxhome.launcher.MediaTrackerService || true
 else
   echo "Note: MN TV APK not built yet. Run ./scripts/build_all.sh first."
-fi
-
-if [[ "$INCLUDE_BACKUP" -eq 1 && -f "$CF_APK" ]]; then
-  adb_s install -r "$CF_APK"
-  adb_s shell cmd package compile -m speed -f com.cleanframe.tv || true
-  adb_s shell dumpsys deviceidle whitelist +com.cleanframe.tv || true
 fi
 
 adb_s shell sync

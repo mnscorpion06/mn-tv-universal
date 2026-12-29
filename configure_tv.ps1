@@ -5,7 +5,7 @@
     Connects to any Android TV / Google TV / AOSP TV box via ADB, automatically identifies its
     manufacturer, model, chipset, Android SDK, display resolution/DPI, real RAM, and active Home
     launchers, matches the safest hardware profile in profiles/*.conf, creates a one-command
-    restore script, safely optimizes the system, and installs MN TV (primary) + CleanFrame (backup).
+    restore script, safely optimizes power/sleep & system settings, and installs MN TV Universal.
 .EXAMPLE
     .\configure_tv.ps1 -Target 192.168.1.50:5555 -DryRun
     .\configure_tv.ps1 -Target 192.168.1.50:5555
@@ -18,7 +18,6 @@ param(
     [string]$AdbPath = "",
     [switch]$DryRun,
     [switch]$SkipDebloat,
-    [switch]$IncludeBackupLauncher,
     [switch]$Yes
 )
 
@@ -161,7 +160,7 @@ Write-Host ("  All Homes    : {0}" -f ($homePkgs -join ", "))
 if ($webview) { Write-Host ("  WebView      : {0}" -f $webview.Trim()) }
 
 if ($sdk -lt 26) {
-    throw "Android API $sdk detected. MN TV and CleanFrame require Android 8.0 (API 26) or newer."
+    throw "Android API $sdk detected. MN TV requires Android 8.0 (API 26) or newer."
 }
 
 # 3. Match Best Hardware Profile
@@ -245,15 +244,11 @@ Write-Host ("  UI animation scale                                   : {0}x" -f $
 Write-Host ("  Stock launcher policy                                : {0}" -f $selected["STOCK_LAUNCHER_POLICY"]) -ForegroundColor Cyan
 
 # Locate prebuilt APKs
-$mnApk = Join-Path $RepoRoot "dist\MN-TV-universal.apk"
+$mnApk = Join-Path $RepoRoot "MN-TV-universal.apk"
+if (-not (Test-Path $mnApk)) { $mnApk = Join-Path $RepoRoot "dist\MN-TV-universal.apk" }
 if (-not (Test-Path $mnApk)) { $mnApk = Join-Path $RepoRoot "launchers\mn-tv\app\build\outputs\apk\release\app-release.apk" }
-$cfApk = Join-Path $RepoRoot "dist\CleanFrame-AndroidTV.apk"
-if (-not (Test-Path $cfApk)) { $cfApk = Join-Path $RepoRoot "launchers\cleanframe-android\app\build\outputs\apk\release\app-release.apk" }
 
 Write-Host ("  MN TV APK       : {0}" -f $(if (Test-Path $mnApk) { $mnApk } else { "Not built yet (run .\scripts\build_all.ps1)" }))
-if ($IncludeBackupLauncher) {
-    Write-Host ("  CleanFrame APK  : {0}" -f $(if (Test-Path $cfApk) { $cfApk } else { "Not built" }))
-}
 
 if ($DryRun) {
     Write-Banner "Dry Run Complete - No Changes Made to TV"
@@ -272,11 +267,15 @@ $origTrScale   = Invoke-Adb @("shell", "settings get global transition_animation
 $origAnimScale = Invoke-Adb @("shell", "settings get global animator_duration_scale")
 $origA11y      = Invoke-Adb @("shell", "settings get secure enabled_accessibility_services")
 $origA11yOn    = Invoke-Adb @("shell", "settings get secure accessibility_enabled")
+$origStayOn    = Invoke-Adb @("shell", "settings get global stay_on_while_plugged_in")
+$origCecWake   = Invoke-Adb @("shell", "settings get global hdmi_control_auto_wakeup_enabled")
 if ($origWinScale -eq "null" -or -not $origWinScale) { $origWinScale = "1.0" }
 if ($origTrScale -eq "null" -or -not $origTrScale) { $origTrScale = "1.0" }
 if ($origAnimScale -eq "null" -or -not $origAnimScale) { $origAnimScale = "1.0" }
 if ($origA11y -eq "null") { $origA11y = "" }
 if ($origA11yOn -eq "null" -or -not $origA11yOn) { $origA11yOn = "0" }
+if ($origStayOn -eq "null" -or -not $origStayOn) { $origStayOn = "0" }
+if ($origCecWake -eq "null" -or -not $origCecWake) { $origCecWake = "0" }
 
 $enabledPkgs | Out-File -Encoding utf8 (Join-Path $backupDir "enabled_packages.txt")
 "Model=$model`nManufacturer=$mfr`nHardware=$hardware`nAndroid=$android (API $sdk)`nDefaultHome=$defaultHome`nProfile=$($selected['PROFILE_ID'])" | Out-File -Encoding utf8 (Join-Path $backupDir "device_info.txt")
@@ -302,6 +301,8 @@ $shLines += @(
     "adb -s `"`$TARGET`" shell settings put global animator_duration_scale $origAnimScale",
     "adb -s `"`$TARGET`" shell settings put secure enabled_accessibility_services '$origA11y'",
     "adb -s `"`$TARGET`" shell settings put secure accessibility_enabled $origA11yOn",
+    "adb -s `"`$TARGET`" shell settings put global stay_on_while_plugged_in $origStayOn",
+    "adb -s `"`$TARGET`" shell settings put global hdmi_control_auto_wakeup_enabled $origCecWake",
     "adb -s `"`$TARGET`" shell cmd package set-home-activity '$($defaultHome.Trim())' || true",
     'echo "Restore complete for $TARGET."'
 )
@@ -332,17 +333,19 @@ foreach ($pkg in $toRestrictBg) {
 Invoke-Adb @("shell", "settings put global window_animation_scale $animScale") | Out-Null
 Invoke-Adb @("shell", "settings put global transition_animation_scale $animScale") | Out-Null
 Invoke-Adb @("shell", "settings put global animator_duration_scale $animScale") | Out-Null
+# Ensure device stays completely OFF when user presses Power button on remote (never auto-wake!)
+Invoke-Adb @("shell", "settings put global stay_on_while_plugged_in 0") | Out-Null
+Invoke-Adb @("shell", "settings put global hdmi_control_auto_wakeup_enabled 0") | Out-Null
 Invoke-Adb @("shell", "pm trim-caches 512M") | Out-Null
-Write-Host "  Animation scales set to ${animScale}x and app caches trimmed." -ForegroundColor Green
+Write-Host "  Animation scales set to ${animScale}x, remote power-off stay-off enabled, and app caches trimmed." -ForegroundColor Green
 
-# 7. Install & Configure Launchers
-Write-Banner "Step 5: Installing & Configuring Launchers"
+# 7. Install & Configure MN TV Universal Launcher
+Write-Banner "Step 5: Installing & Configuring MN TV Universal"
 if (Test-Path $mnApk) {
-    Write-Host "  Installing MN TV (Primary Launcher)..." -ForegroundColor Cyan
+    Write-Host "  Installing MN TV Universal..." -ForegroundColor Cyan
     Write-Host (Run-AdbRaw @("-s", $script:DeviceSerial, "install", "-r", $mnApk))
-    Invoke-Adb @("shell", "cmd package compile -m speed -f com.boxhome.launcher") | Out-Null
+    Invoke-Adb @("shell", "cmd package compile -m speed-profile -f com.boxhome.launcher") | Out-Null
     Invoke-Adb @("shell", "dumpsys deviceidle whitelist +com.boxhome.launcher") | Out-Null
-    Invoke-Adb @("shell", "appops set com.boxhome.launcher SYSTEM_ALERT_WINDOW allow") | Out-Null
     Invoke-Adb @("shell", "cmd package set-home-activity com.boxhome.launcher/.MainActivity") | Out-Null
     Invoke-Adb @("shell", "settings put secure enabled_accessibility_services ''") | Out-Null
     Invoke-Adb @("shell", "settings put secure accessibility_enabled 0") | Out-Null
@@ -350,17 +353,9 @@ if (Test-Path $mnApk) {
     Invoke-Adb @("shell", "settings put secure enabled_accessibility_services com.boxhome.launcher/com.boxhome.launcher.BoxHomeService") | Out-Null
     Invoke-Adb @("shell", "settings put secure accessibility_enabled 1") | Out-Null
     Invoke-Adb @("shell", "cmd notification allow_listener com.boxhome.launcher/com.boxhome.launcher.MediaTrackerService") | Out-Null
-    Write-Host "  MN TV configured as primary Home with boot handover & Continue Watching tracker." -ForegroundColor Green
+    Write-Host "  MN TV configured as primary Home with power-safe redirect & Continue Watching tracker." -ForegroundColor Green
 } else {
-    Write-Host "  [!] MN TV APK not found. Run .\scripts\build_all.ps1 first to compile APKs." -ForegroundColor Yellow
-}
-
-if ($IncludeBackupLauncher -and (Test-Path $cfApk)) {
-    Write-Host "  Installing CleanFrame (Backup Launcher)..." -ForegroundColor Cyan
-    Write-Host (Run-AdbRaw @("-s", $script:DeviceSerial, "install", "-r", $cfApk))
-    Invoke-Adb @("shell", "cmd package compile -m speed -f com.cleanframe.tv") | Out-Null
-    Invoke-Adb @("shell", "dumpsys deviceidle whitelist +com.cleanframe.tv") | Out-Null
-    Write-Host "  CleanFrame configured as system backup launcher." -ForegroundColor Green
+    Write-Host "  [!] MN TV APK not found. Run .\scripts\build_all.ps1 first to compile APK." -ForegroundColor Yellow
 }
 
 Invoke-Adb @("shell", "sync") | Out-Null

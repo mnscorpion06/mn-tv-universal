@@ -75,7 +75,7 @@ jobs:
           {
             "releaseTag": "${REF_NAME}",
             "publishedAt": "${NOW_UTC}",
-            "changelog": "MN TV v${MN_NAME} Universal: Standalone APK for all Android TV, Google TV, Fire TV, OEM Smart TV & AOSP firmware (Android 8–15). Features AGSL Liquid Glass, 3D tilt & focus bloom, Voice Movie Search + Random Picker, 56 Profile Avatars, Poster Ambient backdrop, in-app Universal TV Firmware Setup (no PC required), Direct-Boot safety, zero-lag cached posters, and real-time Nuvio Cloud Sync.",
+            "changelog": "MN TV v${MN_NAME} Universal: Clean standalone APK for all Android TV, Google TV, Fire TV, OEM Smart TV & AOSP firmware (Android 8–15). Strict power-off stay-off safety (never wakes device after remote power-off), clean boot stability (zero early-boot loops), AGSL Liquid Glass, 3D tilt, Voice Movie Search + Random Picker, 56 Avatars, Poster Ambient backdrop, and in-app Universal TV Setup.",
             "mnTv": {
               "packageName": "com.boxhome.launcher",
               "versionCode": ${MN_CODE},

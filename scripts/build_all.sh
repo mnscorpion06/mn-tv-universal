@@ -12,6 +12,7 @@ echo "Building MN TV Universal APK..."
   if [[ -x ./gradlew ]]; then ./gradlew --no-daemon assembleRelease --console=plain
   else gradle --no-daemon assembleRelease --console=plain; fi
   cp app/build/outputs/apk/release/app-release.apk "$DIST_DIR/MN-TV-universal.apk"
+  cp app/build/outputs/apk/release/app-release.apk "$REPO_ROOT/MN-TV-universal.apk"
 )
 
-ls -lh "$DIST_DIR/MN-TV-universal.apk"
+ls -lh "$REPO_ROOT/MN-TV-universal.apk"

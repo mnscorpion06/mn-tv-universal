@@ -48,6 +48,7 @@ public class MediaSyncReceiver extends BroadcastReceiver {
 
     static synchronized boolean ingestFile(Context ctx, boolean force) {
         try {
+            if (!MnTvApplication.isUserUnlockedCompat(ctx)) return false;
             File extDir = ctx.getExternalFilesDir(null);
             if (extDir == null) return false;
             File file = new File(extDir, SYNC_FILE);

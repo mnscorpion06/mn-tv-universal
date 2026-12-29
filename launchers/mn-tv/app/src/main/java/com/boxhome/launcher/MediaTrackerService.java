@@ -41,8 +41,14 @@ public class MediaTrackerService extends NotificationListenerService {
     private final Runnable periodicSnapshot = new Runnable() {
         @Override
         public void run() {
-            for (MediaController ctrl : tracked.keySet()) {
-                captureController(ctrl);
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm == null || pm.isInteractive()) {
+                    for (MediaController ctrl : tracked.keySet()) {
+                        captureController(ctrl);
+                    }
+                }
+            } catch (Throwable ignored) {
             }
             handler.postDelayed(this, POLL_INTERVAL_MS);
         }

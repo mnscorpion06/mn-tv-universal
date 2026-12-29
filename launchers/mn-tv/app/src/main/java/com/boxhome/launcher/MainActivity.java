@@ -236,6 +236,16 @@ public class MainActivity extends Activity {
     private BroadcastReceiver userUnlockedReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean focusSetOnce;
+    private volatile boolean isActivityResumed;
+
+    private boolean isDeviceInteractive() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
 
     @Override
     public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
@@ -282,6 +292,7 @@ public class MainActivity extends Activity {
     private final Runnable autoSyncTask = new Runnable() {
         @Override
         public void run() {
+            if (!isActivityResumed || !isDeviceInteractive()) return;
             if (isOnline() && HighlightsRepository.needsDailyOrRealtimeRefresh(MainActivity.this)) {
                 loadHighlights(true);
             }
@@ -292,6 +303,7 @@ public class MainActivity extends Activity {
     private final Runnable autoRotateTask = new Runnable() {
         @Override
         public void run() {
+            if (!isActivityResumed || !isDeviceInteractive()) return;
             if (activeTab == TAB_HOME && !heroFocused && highlights.size() > 1
                     && LauncherPrefs.showHeroSuggestions(MainActivity.this)
                     && HighlightsRepository.isAutoRotate(MainActivity.this)) {
@@ -310,6 +322,7 @@ public class MainActivity extends Activity {
     private final Runnable networkPollTask = new Runnable() {
         @Override
         public void run() {
+            if (!isActivityResumed || !isDeviceInteractive()) return;
             updateWifiBadge();
             handler.postDelayed(this, 15_000L);
         }
@@ -318,6 +331,7 @@ public class MainActivity extends Activity {
     private final Runnable nuvioCloudPollTask = new Runnable() {
         @Override
         public void run() {
+            if (!isActivityResumed || !isDeviceInteractive()) return;
             if (isOnline() && NuvioCloudSync.isSignedIn(MainActivity.this)) {
                 NuvioCloudSync.syncIfSignedIn(MainActivity.this, false);
             }
@@ -597,6 +611,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        isActivityResumed = true;
         updateWifiBadge();
         refreshDateAndGreeting();
         refreshProfileAvatar();
@@ -657,6 +672,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        isActivityResumed = false;
         handler.removeCallbacks(autoRotateTask);
         handler.removeCallbacks(networkPollTask);
         handler.removeCallbacks(autoSyncTask);
@@ -722,6 +738,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void onAvailable(@NonNull Network network) {
                     handler.post(() -> {
+                        if (!isActivityResumed || !isDeviceInteractive() || isFinishing() || isDestroyed()) return;
                         updateWifiBadge();
                         // Immediately recover Featured movie images & on-box Nuvio Cloud Sync when Wi-Fi connects!
                         NuvioCloudSync.syncIfSignedIn(MainActivity.this, false);
@@ -736,13 +753,19 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onLost(@NonNull Network network) {
-                    handler.post(MainActivity.this::updateWifiBadge);
+                    handler.post(() -> {
+                        if (!isActivityResumed || !isDeviceInteractive() || isFinishing() || isDestroyed()) return;
+                        updateWifiBadge();
+                    });
                 }
 
                 @Override
                 public void onCapabilitiesChanged(@NonNull Network network,
                                                   @NonNull NetworkCapabilities caps) {
-                    handler.post(MainActivity.this::updateWifiBadge);
+                    handler.post(() -> {
+                        if (!isActivityResumed || !isDeviceInteractive() || isFinishing() || isDestroyed()) return;
+                        updateWifiBadge();
+                    });
                 }
             };
             cm.registerDefaultNetworkCallback(networkCallback);
@@ -762,6 +785,15 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // NEVER intercept remote Power / Sleep keys so turning the device off ALWAYS works immediately!
+        int rawCode = event.getKeyCode();
+        if (rawCode == KeyEvent.KEYCODE_POWER
+                || rawCode == KeyEvent.KEYCODE_SLEEP
+                || rawCode == KeyEvent.KEYCODE_SOFT_SLEEP
+                || rawCode == KeyEvent.KEYCODE_TV_POWER
+                || rawCode == KeyEvent.KEYCODE_STB_POWER) {
+            return super.dispatchKeyEvent(event);
+        }
         if (welcomeBootOverlay != null) {
             return true; // Wait cleanly for Welcome Boot Screen to complete
         }
@@ -922,6 +954,7 @@ public class MainActivity extends Activity {
         dateReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                if (!isActivityResumed || !isDeviceInteractive()) return;
                 refreshDateAndGreeting();
                 if (isOnline()) {
                     loadHighlights(true);

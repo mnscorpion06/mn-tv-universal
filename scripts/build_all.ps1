@@ -10,7 +10,8 @@ if (Test-Path ".\gradlew.bat") { .\gradlew.bat --no-daemon assembleRelease --con
 else { gradle --no-daemon assembleRelease --console=plain }
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
 Copy-Item "app\build\outputs\apk\release\app-release.apk" (Join-Path $DistDir "MN-TV-universal.apk") -Force
+Copy-Item "app\build\outputs\apk\release\app-release.apk" (Join-Path $RepoRoot "MN-TV-universal.apk") -Force
 Pop-Location
 
-Write-Host "Built APK in $DistDir :" -ForegroundColor Green
-Get-ChildItem (Join-Path $DistDir "MN-TV-universal.apk") | Select-Object Name, Length
+Write-Host "Built APK:" -ForegroundColor Green
+Get-ChildItem (Join-Path $RepoRoot "MN-TV-universal.apk") | Select-Object Name, Length
