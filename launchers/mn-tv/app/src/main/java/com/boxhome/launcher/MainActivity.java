@@ -50,7 +50,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -91,13 +91,20 @@ public class MainActivity extends Activity {
     private static final int TAB_LIBRARY = 2;
     private static final int TAB_SETTINGS = 3;
 
+    private static final int REQ_VOICE_SEARCH = 4501;
+    private static final int REQ_AUDIO_PERM = 4502;
+    private VoiceMovieSearchDialog activeSearchDialog;
+
     private static final long AUTO_ROTATE_MS = 14_000L;
     private static final long AUTO_SYNC_CHECK_MS = 30 * 60_000L;
     private static final long NUVIO_CLOUD_POLL_MS = 120_000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final OvershootInterpolator focusSpring = new OvershootInterpolator(1.30f);
+    private final java.util.concurrent.ExecutorService sysExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    // Exact Apple tvOS easing: cubic-bezier(0.22, 1, 0.36, 1)
+    private final PathInterpolator tvosEase = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
     private final DecelerateInterpolator smoothOut = new DecelerateInterpolator(1.8f);
+    private boolean libraryDirty = true;
 
     private int activeTab = TAB_HOME;
     private int screenW;
@@ -109,6 +116,7 @@ public class MainActivity extends Activity {
     private FrameLayout mainCol;
     private FrameLayout homeHeroBackdropLayer;
     private FrameLayout topBarHost;
+    private MorphingTabBar morphingTabBar;
     private final TextView[] tabViews = new TextView[4];
     private final View[] navAnchorViews = new View[4];
     private ImageView wifiBtn;
@@ -116,6 +124,9 @@ public class MainActivity extends Activity {
     private ImageView profileIconView;
     private TextView profileInitialView;
     private TextView cinemaGreetingTitle;
+    private View greetSearchBtn;
+    private View greetCustomizeBtn;
+    private int lastPosterAmbientColor = 0xFF28427D;
 
     private FrameLayout contentHost;
     private TextView feedbackPill;
@@ -127,8 +138,7 @@ public class MainActivity extends Activity {
     private ScrollView homeScrollView;
     private LinearLayout homeColumn;
     private FrameLayout heroCardView;
-    private ImageView heroBackdropImage;
-    private Bitmap heroBackdropBitmap;
+    private HeroStageView heroStageView;
     private View heroContentGroup;
     private TextView heroSourcePill;
     private ImageView heroLogoImage;
@@ -223,8 +233,51 @@ public class MainActivity extends Activity {
     private BroadcastReceiver wlReceiver;
     private BroadcastReceiver syncedLibReceiver;
     private BroadcastReceiver dateReceiver;
+    private BroadcastReceiver userUnlockedReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean focusSetOnce;
+
+    @Override
+    public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+        if (Build.VERSION.SDK_INT >= 24 && !MnTvApplication.isUserUnlockedCompat(this)) {
+            return createDeviceProtectedStorageContext().getSharedPreferences(name, mode);
+        }
+        return super.getSharedPreferences(name, mode);
+    }
+
+    @Override
+    public java.io.File getCacheDir() {
+        if (Build.VERSION.SDK_INT >= 24 && !MnTvApplication.isUserUnlockedCompat(this)) {
+            return createDeviceProtectedStorageContext().getCacheDir();
+        }
+        return super.getCacheDir();
+    }
+
+    @Override
+    public java.io.File getFilesDir() {
+        if (Build.VERSION.SDK_INT >= 24 && !MnTvApplication.isUserUnlockedCompat(this)) {
+            return createDeviceProtectedStorageContext().getFilesDir();
+        }
+        return super.getFilesDir();
+    }
+
+    private void mirrorDirectBootFlagsIfUnlocked() {
+        if (Build.VERSION.SDK_INT < 24 || !MnTvApplication.isUserUnlockedCompat(this)) return;
+        try {
+            boolean done = LauncherPrefs.isV4OnboardingDone(this);
+            boolean snd = LauncherPrefs.isNavSoundsEnabled(this);
+            String src = HighlightsRepository.getSelectedSource(this);
+            Context de = createDeviceProtectedStorageContext();
+            de.getSharedPreferences("mntv_custom", Context.MODE_PRIVATE).edit()
+                    .putBoolean("v4_onboarding_done", done)
+                    .putBoolean("nav_sounds", snd)
+                    .apply();
+            de.getSharedPreferences("mntv_prefs", Context.MODE_PRIVATE).edit()
+                    .putString("highlight_source", src)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
 
     private final Runnable autoSyncTask = new Runnable() {
         @Override
@@ -307,7 +360,8 @@ public class MainActivity extends Activity {
                     if (inside != null && inside != focused) return inside;
                     View anchor = (activeTab >= 0 && activeTab < navAnchorViews.length)
                             ? navAnchorViews[activeTab] : null;
-                    if (anchor != null && anchor.isFocusable() && anchor.getVisibility() == View.VISIBLE) {
+                    if (anchor != null && anchor.isFocusable()) {
+                        restoreTopBarAndScrollTop();
                         return anchor;
                     }
                 }
@@ -347,6 +401,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         feedbackPill = buildFeedbackPill();
+        feedbackPill.setVisibility(View.GONE);
         FrameLayout.LayoutParams fbLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fbLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -395,65 +450,9 @@ public class MainActivity extends Activity {
         layer.setClipChildren(true);
         layer.setClipToPadding(true);
 
-        heroBackdropImage = new ImageView(this);
-        heroBackdropImage.setScaleType(ImageView.ScaleType.MATRIX);
-        heroBackdropImage.setAlpha(0f);
-        heroBackdropImage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or2, ob) ->
-                applyHeroBackdropMatrix(heroBackdropBitmap));
-        layer.addView(heroBackdropImage, new FrameLayout.LayoutParams(
+        heroStageView = new HeroStageView(this);
+        layer.addView(heroStageView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // 1. Seamless editorial left-to-right cinema feather (ZERO vertical hard seam!)
-        PaintDrawable leftFeather = new PaintDrawable();
-        leftFeather.setShape(new RectShape());
-        leftFeather.setShaderFactory(new ShapeDrawable.ShaderFactory() {
-            @Override
-            public Shader resize(int width, int height) {
-                return new LinearGradient(0f, 0f, Math.max(1, width), 0f,
-                        new int[]{0xFA0B101A, 0xDB0B101A, 0x8C0B101A, 0x260B101A, 0x000B101A, 0x220B101A},
-                        new float[]{0.00f, 0.22f, 0.40f, 0.56f, 0.74f, 1.00f},
-                        Shader.TileMode.CLAMP);
-            }
-        });
-        View leftScrim = new View(this);
-        leftScrim.setBackground(leftFeather);
-        layer.addView(leftScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // 2. Soft top bar legibility scrim (keeps MN TV + tabs crisp even over bright skies!)
-        PaintDrawable topFeather = new PaintDrawable();
-        topFeather.setShape(new RectShape());
-        topFeather.setShaderFactory(new ShapeDrawable.ShaderFactory() {
-            @Override
-            public Shader resize(int width, int height) {
-                return new LinearGradient(0f, 0f, 0f, Math.max(1, height),
-                        new int[]{0x7A070B13, 0x28070B13, 0x00000000},
-                        new float[]{0.00f, 0.11f, 0.24f},
-                        Shader.TileMode.CLAMP);
-            }
-        });
-        View topScrim = new View(this);
-        topScrim.setBackground(topFeather);
-        layer.addView(topScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // 3. Smooth bottom melt behind Trending TV Series into dark cinema navy behind Your apps
-        PaintDrawable bottomFeather = new PaintDrawable();
-        bottomFeather.setShape(new RectShape());
-        bottomFeather.setShaderFactory(new ShapeDrawable.ShaderFactory() {
-            @Override
-            public Shader resize(int width, int height) {
-                return new LinearGradient(0f, 0f, 0f, Math.max(1, height),
-                        new int[]{0x00000000, 0x00000000, 0x8F0B101A, 0xEA0B101A, 0xFF0B101A},
-                        new float[]{0.00f, 0.46f, 0.68f, 0.83f, 1.00f},
-                        Shader.TileMode.CLAMP);
-            }
-        });
-        View bottomScrim = new View(this);
-        bottomScrim.setBackground(bottomFeather);
-        layer.addView(bottomScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         return layer;
     }
 
@@ -464,7 +463,7 @@ public class MainActivity extends Activity {
         if (show && homeScrollView != null) {
             int sy = homeScrollView.getScrollY();
             scrollAlpha = Math.max(0f, 1f - (sy / (screenH * 0.50f)));
-            homeHeroBackdropLayer.setTranslationY(-sy * 0.26f);
+            homeHeroBackdropLayer.setTranslationY(-sy * 0.24f);
         } else {
             homeHeroBackdropLayer.setTranslationY(0f);
         }
@@ -472,7 +471,7 @@ public class MainActivity extends Activity {
         homeHeroBackdropLayer.animate().cancel();
         if (animate) {
             if (show) homeHeroBackdropLayer.setVisibility(View.VISIBLE);
-            homeHeroBackdropLayer.animate().alpha(target).setDuration(220).setInterpolator(smoothOut)
+            homeHeroBackdropLayer.animate().alpha(target).setDuration(300).withLayer().setInterpolator(tvosEase)
                     .withEndAction(() -> {
                         if (!show && homeHeroBackdropLayer != null) {
                             homeHeroBackdropLayer.setVisibility(View.GONE);
@@ -528,14 +527,70 @@ public class MainActivity extends Activity {
     private void applyBackdrop() {
         if (outerRoot == null) return;
         String bg = LauncherPrefs.getBackdrop(this);
-        if (LauncherPrefs.BG_NORDIC.equals(bg)) {
-            outerRoot.setBackground(new ScenicBackdropDrawable(ScenicBackdropDrawable.MODE_NORDIC));
-        } else if (LauncherPrefs.BG_ZEN_ART.equals(bg)) {
-            outerRoot.setBackground(new ScenicBackdropDrawable(ScenicBackdropDrawable.MODE_ZEN_ART));
-        } else if (LauncherPrefs.BG_OLED.equals(bg)) {
+        if (LauncherPrefs.BG_OLED.equals(bg)) {
+            ambientGlow.setPosterAmbientMode(false);
             outerRoot.setBackground(new ScenicBackdropDrawable(ScenicBackdropDrawable.MODE_OLED));
-        } else {
+            if (heroStageView != null) heroStageView.animateBaseColor(0xFF04060B);
+        } else if (LauncherPrefs.BG_POSTER_AMBIENT.equals(bg)) {
+            ambientGlow.setPosterAmbientMode(true);
             outerRoot.setBackground(ambientGlow);
+            applyPosterAmbientColor(lastPosterAmbientColor);
+        } else {
+            ambientGlow.setPosterAmbientMode(false);
+            outerRoot.setBackground(ambientGlow);
+            if (heroStageView != null) heroStageView.animateBaseColor(0xFF0A0F1A);
+        }
+    }
+
+    private void applyPosterAmbientColor(int color) {
+        if (color == 0) return;
+        lastPosterAmbientColor = color;
+        if (!LauncherPrefs.BG_POSTER_AMBIENT.equals(LauncherPrefs.getBackdrop(this))) return;
+        ambientGlow.animateToColor(color);
+        if (heroStageView != null) {
+            heroStageView.animateBaseColor(blendColor(0xFF080D18, color, 0.24f));
+        }
+    }
+
+    private void applyPosterAmbientFromBitmap(Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled()) return;
+        int dom = ImageLoader.extractDominantColor(bmp);
+        applyPosterAmbientColor(dom);
+    }
+
+    private boolean topBarHidden = false;
+
+    private void updateTopBarForScroll(int scrollY) {
+        if (topBarHost == null) return;
+        // Binary show/hide (never half-shifted!) as soon as the user scrolls down on Home or Library
+        boolean shouldHide = scrollY > Math.round(screenH * 0.045f);
+        if (shouldHide == topBarHidden) return;
+        topBarHidden = shouldHide;
+        float topH = topBarHost.getHeight() > 0 ? topBarHost.getHeight() : (screenH * 0.12f);
+        topBarHost.animate().cancel();
+        if (shouldHide) {
+            topBarHost.animate().alpha(0f).translationY(-topH).setDuration(200).setInterpolator(tvosEase)
+                    .withEndAction(() -> { if (topBarHidden && topBarHost != null) topBarHost.setVisibility(View.INVISIBLE); })
+                    .start();
+        } else {
+            topBarHost.setVisibility(View.VISIBLE);
+            topBarHost.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(tvosEase).start();
+        }
+    }
+
+    private void restoreTopBarAndScrollTop() {
+        topBarHidden = false;
+        if (topBarHost != null) {
+            topBarHost.animate().cancel();
+            topBarHost.setVisibility(View.VISIBLE);
+            topBarHost.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(tvosEase).start();
+        }
+        if (activeTab == TAB_HOME && homeScrollView != null && homeScrollView.getScrollY() > 0) {
+            homeScrollView.smoothScrollTo(0, 0);
+        } else if (activeTab == TAB_LIBRARY && libraryTabView != null && libraryTabView.getScrollY() > 0) {
+            libraryTabView.smoothScrollTo(0, 0);
+        } else if (activeTab == TAB_SETTINGS && settingsTabView != null && settingsTabView.getScrollY() > 0) {
+            settingsTabView.smoothScrollTo(0, 0);
         }
     }
 
@@ -551,6 +606,7 @@ public class MainActivity extends Activity {
         }
         reloadAppsAndContinueWatching();
         refreshSettingsSummary();
+        mirrorDirectBootFlagsIfUnlocked();
         handler.removeCallbacks(autoRotateTask);
         handler.postDelayed(autoRotateTask, AUTO_ROTATE_MS);
         handler.removeCallbacks(networkPollTask);
@@ -613,6 +669,7 @@ public class MainActivity extends Activity {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_UI_HIDDEN) {
             ImageLoader.clearMemoryCache();
+            AvatarCatalog.clearCache();
         }
     }
 
@@ -621,6 +678,7 @@ public class MainActivity extends Activity {
         super.onStop();
         // Release decoded bitmap cache when a video app takes foreground (disk cache keeps return instant!)
         ImageLoader.clearMemoryCache();
+        AvatarCatalog.clearCache();
     }
 
     @Override
@@ -632,6 +690,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        sysExec.shutdownNow();
         if (navSounds != null) {
             navSounds.release();
             navSounds = null;
@@ -641,6 +700,7 @@ public class MainActivity extends Activity {
         unregisterSafe(wlReceiver);
         unregisterSafe(syncedLibReceiver);
         unregisterSafe(dateReceiver);
+        unregisterSafe(userUnlockedReceiver);
         unregisterNetworkCallback();
         super.onDestroy();
     }
@@ -705,13 +765,24 @@ public class MainActivity extends Activity {
         if (welcomeBootOverlay != null) {
             return true; // Wait cleanly for Welcome Boot Screen to complete
         }
-        if (event.getAction() == KeyEvent.ACTION_DOWN && navSounds != null) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
             int kc = event.getKeyCode();
-            if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT
-                    || kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_DPAD_DOWN) {
-                navSounds.playMove();
-            } else if (kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) {
-                navSounds.playSelect();
+            if (kc == KeyEvent.KEYCODE_DPAD_LEFT) MotionEngine.recordDpadDirection(-1, 0);
+            else if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) MotionEngine.recordDpadDirection(1, 0);
+            else if (kc == KeyEvent.KEYCODE_DPAD_UP) MotionEngine.recordDpadDirection(0, -1);
+            else if (kc == KeyEvent.KEYCODE_DPAD_DOWN) MotionEngine.recordDpadDirection(0, 1);
+
+            if (navSounds != null) {
+                if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT
+                        || kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    boolean horizontalOnTabs = (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT)
+                            && isTopTabFocused();
+                    if (!horizontalOnTabs) {
+                        navSounds.playMove();
+                    }
+                } else if (kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) {
+                    navSounds.playSelect();
+                }
             }
         }
         if (quickSettingsOverlay != null && quickSettingsOverlay.getVisibility() == View.VISIBLE) {
@@ -791,6 +862,7 @@ public class MainActivity extends Activity {
         pkgReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                AppCatalog.invalidateCache();
                 ContinueWatchingStore.pruneUninstalledPackages(MainActivity.this);
                 reloadAppsAndContinueWatching();
                 // Auto-optimize Hero source & Stremio/Nuvio Series rows whenever an app is installed or removed!
@@ -823,6 +895,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceive(Context context, Intent intent) {
                 updateHeroWatchLaterButton();
+                libraryDirty = true;
                 if (activeTab == TAB_LIBRARY) rebuildLibraryPerAppRows();
                 refreshSettingsSummary();
             }
@@ -832,6 +905,7 @@ public class MainActivity extends Activity {
         syncedLibReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                libraryDirty = true;
                 if (activeTab == TAB_LIBRARY) rebuildLibraryPerAppRows();
                 if (HighlightsRepository.SRC_NUVIO_LIBRARY.equals(
                         HighlightsRepository.getSelectedSource(MainActivity.this))) {
@@ -855,6 +929,23 @@ public class MainActivity extends Activity {
             }
         };
         registerReceiverCompat(dateReceiver, new IntentFilter(Intent.ACTION_DATE_CHANGED), true);
+
+        // Seamless Direct-Boot -> Unlocked handoff: immediately reloads CE prefs & Nuvio data once FBE unlocks!
+        userUnlockedReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                ImageLoader.init(MainActivity.this);
+                AppCatalog.invalidateCache();
+                MediaSyncReceiver.ingestIfNewer(MainActivity.this);
+                reloadAppsAndContinueWatching();
+                loadHighlights(false);
+                libraryDirty = true;
+                if (activeTab == TAB_LIBRARY) rebuildLibraryPerAppRows();
+                refreshSettingsSummary();
+                mirrorDirectBootFlagsIfUnlocked();
+            }
+        };
+        registerReceiverCompat(userUnlockedReceiver, new IntentFilter(Intent.ACTION_USER_UNLOCKED), true);
     }
 
     @SuppressWarnings("UnspecifiedRegisterReceiverFlag")
@@ -980,20 +1071,11 @@ public class MainActivity extends Activity {
     }
 
     private void showFeedback(String msg) {
-        showFeedback(msg, false);
+        // Popup banners removed globally per user preference (no floating toast pills on button clicks or Hero nav).
     }
 
     private void showFeedback(String msg, boolean persistent) {
-        if (feedbackPill == null || msg == null || msg.isEmpty()) return;
-        handler.removeCallbacks(hideFeedbackTask);
-        feedbackPill.setText(msg);
-        feedbackPill.animate().cancel();
-        feedbackPill.setTranslationY(screenH * 0.02f);
-        feedbackPill.animate().alpha(1f).translationY(0f)
-                .setDuration(180).setInterpolator(smoothOut).start();
-        if (!persistent) {
-            handler.postDelayed(hideFeedbackTask, 2600L);
-        }
+        // Popup banners removed globally per user preference.
     }
 
     // =========================================================================
@@ -1023,98 +1105,192 @@ public class MainActivity extends Activity {
         brandLp.setMarginEnd(Math.round(screenW * 0.024f));
         bar.addView(brand, brandLp);
 
-        // Prototype C inline Search item (icon + "Search") right before Home pill
+        // Liquid Glass Voice + Movie Search Pill right before the Liquid Glass tab capsule
+        float spRad = screenH * 0.05f;
+        LiquidGlassView searchGlass = new LiquidGlassView(this, spRad, 0xA6111A2B);
+        searchGlass.setSpecStrength(0.86f);
+        FrameLayout searchPillWrap = new FrameLayout(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                int w = getMeasuredWidth(), h = getMeasuredHeight();
+                if (w > 0 && h > 0) {
+                    searchGlass.measure(
+                            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+                }
+            }
+        };
+        searchPillWrap.setFocusable(true);
+        searchPillWrap.setFocusableInTouchMode(true);
+        searchPillWrap.setClickable(true);
+        searchPillWrap.setSoundEffectsEnabled(false);
+        searchPillWrap.setClipChildren(false);
+        searchPillWrap.setClipToPadding(false);
+        searchPillWrap.addView(searchGlass, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout searchPill = new LinearLayout(this);
         searchPill.setOrientation(LinearLayout.HORIZONTAL);
         searchPill.setGravity(Gravity.CENTER_VERTICAL);
-        searchPill.setFocusable(true);
-        searchPill.setFocusableInTouchMode(true);
-        searchPill.setClickable(true);
-        int spPadX = Math.round(screenW * 0.014f);
-        int spPadY = Math.round(screenH * 0.010f);
+        int spPadX = Math.round(screenW * 0.015f);
+        // Match MorphingTabBar exact total vertical height (containerPad 0.0055f + vPad 0.0095f = 0.0150f)!
+        int spPadY = Math.round(screenH * 0.0150f);
         searchPill.setPadding(spPadX, spPadY, spPadX, spPadY);
         int sIconSz = Math.round(screenH * 0.021f);
         ImageView sIcon = new ImageView(this);
         sIcon.setImageResource(R.drawable.ic_search);
-        sIcon.setColorFilter(0xFFBAC8DC, PorterDuff.Mode.SRC_IN);
+        sIcon.setColorFilter(0xFFD0DCF0, PorterDuff.Mode.SRC_IN);
         LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(sIconSz, sIconSz);
         siLp.setMarginEnd(Math.round(screenW * 0.006f));
         searchPill.addView(sIcon, siLp);
         TextView sLbl = new TextView(this);
         sLbl.setText("Search");
-        sLbl.setTextColor(0xFFBAC8DC);
-        sLbl.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        sLbl.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.021f);
+        sLbl.setTextColor(0xFFD0DCF0);
+        sLbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        sLbl.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0205f);
         searchPill.addView(sLbl);
-        searchPill.setOnFocusChangeListener((v, hasFocus) -> {
+        searchPillWrap.addView(searchPill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        searchPillWrap.setOnFocusChangeListener((v, hasFocus) -> {
+            searchGlass.setVisibility(hasFocus ? View.INVISIBLE : View.VISIBLE);
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(screenH * 0.05f);
+            bg.setCornerRadius(spRad);
             bg.setColor(hasFocus ? Color.WHITE : Color.TRANSPARENT);
-            searchPill.setBackground(bg);
-            sLbl.setTextColor(hasFocus ? 0xFF0A0F1A : 0xFFBAC8DC);
+            searchPillWrap.setBackground(bg);
+            sLbl.setTextColor(hasFocus ? 0xFF0A0F1A : 0xFFD0DCF0);
             sLbl.setTypeface(Typeface.create("sans-serif-medium", hasFocus ? Typeface.BOLD : Typeface.NORMAL));
-            sIcon.setColorFilter(hasFocus ? 0xFF0A0F1A : 0xFFBAC8DC, PorterDuff.Mode.SRC_IN);
-            animateFocusScale(v, hasFocus, 1.06f);
+            sIcon.setColorFilter(hasFocus ? 0xFF0A0F1A : 0xFFD0DCF0, PorterDuff.Mode.SRC_IN);
+            animateFocusScale(v, hasFocus, 1.07f);
         });
-        searchPill.setOnClickListener(v -> showInteractiveSearchDialog());
+        searchPillWrap.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                MotionEngine.triggerBoundaryBounce(v, View.FOCUS_LEFT);
+                if (navSounds != null) navSounds.playLimit();
+                return true;
+            }
+            return false;
+        });
+        searchPillWrap.setOnClickListener(v -> showInteractiveSearchDialog());
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.setMarginEnd(Math.round(screenW * 0.010f));
-        bar.addView(searchPill, spLp);
+        spLp.setMarginEnd(Math.round(screenW * 0.012f));
+        bar.addView(searchPillWrap, spLp);
 
+        // Pattern 1: Apple tvOS Morphing Sliding Pill Indicator inside dark glassmorphic pill container!
         String[] tabLabels = {"Home", "Apps", "Library", "Customize"};
-        for (int i = 0; i < tabLabels.length; i++) {
-            TextView tab = makeNavTab(i, tabLabels[i], false);
-            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tLp.setMarginEnd(Math.round(screenW * 0.010f));
-            bar.addView(tab, tLp);
-            tabViews[i] = tab;
-            navAnchorViews[i] = tab;
+        morphingTabBar = new MorphingTabBar(this, tabLabels, screenW, screenH,
+                new MorphingTabBar.OnTabSelectListener() {
+                    @Override
+                    public void onTabFocused(int index) {
+                        if (index != activeTab && !suppressTabFocusSwitch) {
+                            selectTab(index, false);
+                        }
+                        ambientGlow.animateToColor(0xFF1A2844);
+                        if (activeTab == TAB_HOME && homeScrollView != null) homeScrollView.smoothScrollTo(0, 0);
+                    }
+
+                    @Override
+                    public void onTabClicked(int index) {
+                        selectTab(index, true);
+                    }
+                });
+        TextView[] barTabs = morphingTabBar.getTabViews();
+        for (int i = 0; i < barTabs.length && i < tabViews.length; i++) {
+            tabViews[i] = barTabs[i];
+            navAnchorViews[i] = barTabs[i];
         }
+        morphingTabBar.setActiveTab(activeTab, false);
+        LinearLayout.LayoutParams mtbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mtbLp.setMarginEnd(Math.round(screenW * 0.012f));
+        bar.addView(morphingTabBar, mtbLp);
 
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Clean right controls: Settings gear icon + subtle Wi-Fi + Clock + Profile avatar
-        int iconBtnSize = Math.round(screenH * 0.044f);
-        int iconGap = Math.round(screenW * 0.009f);
+        // Right System Controls inside a matching Liquid Glass pill so Clock/Wi-Fi/Settings stay 100% crisp over bright Hero backgrounds!
+        int iconBtnSize = Math.round(screenH * 0.042f);
+        int iconGap = Math.round(screenW * 0.007f);
+        float rightRad = screenH * 0.05f;
+        LiquidGlassView rightGlass = new LiquidGlassView(this, rightRad, 0xA6111A2B);
+        rightGlass.setSpecStrength(0.84f);
+        FrameLayout rightPillWrap = new FrameLayout(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                int w = getMeasuredWidth(), h = getMeasuredHeight();
+                if (w > 0 && h > 0) {
+                    rightGlass.measure(
+                            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+                }
+            }
+        };
+        rightPillWrap.setClipChildren(false);
+        rightPillWrap.setClipToPadding(false);
+        rightPillWrap.addView(rightGlass, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        ImageView devSettingsBtn = makeCircleIconButton(R.drawable.ic_settings, iconBtnSize, 0x22FFFFFF);
+        LinearLayout rightRow = new LinearLayout(this);
+        rightRow.setOrientation(LinearLayout.HORIZONTAL);
+        rightRow.setGravity(Gravity.CENTER_VERTICAL);
+        rightRow.setClipChildren(false);
+        rightRow.setClipToPadding(false);
+        int rPadY = Math.max(4, Math.round(screenH * 0.0055f));
+        int rPadX = Math.round(screenW * 0.007f);
+        rightRow.setPadding(rPadX, rPadY, rPadX, rPadY);
+
+        ImageView devSettingsBtn = makeCircleIconButton(R.drawable.ic_settings, iconBtnSize, 0x00000000);
+        devSettingsBtn.setColorFilter(0xFFEAF3FF, PorterDuff.Mode.SRC_IN);
         devSettingsBtn.setOnClickListener(v -> showDeviceSettingsDialog());
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(iconBtnSize, iconBtnSize);
         sLp.setMarginEnd(iconGap);
-        bar.addView(devSettingsBtn, sLp);
+        rightRow.addView(devSettingsBtn, sLp);
 
         wifiBtn = makeCircleIconButton(R.drawable.ic_wifi_full, iconBtnSize, 0x00000000);
         wifiBtn.setOnClickListener(v -> {
             updateWifiBadge();
-            showFeedback(lastNetworkStatusLabel);
             openWifiSettings();
         });
         LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(iconBtnSize, iconBtnSize);
-        wLp.setMarginEnd(Math.round(screenW * 0.008f));
-        bar.addView(wifiBtn, wLp);
+        wLp.setMarginEnd(Math.round(screenW * 0.007f));
+        rightRow.addView(wifiBtn, wLp);
 
         TextClock clock = new TextClock(this);
         clock.setFormat12Hour("h:mm a");
         clock.setFormat24Hour("h:mm a");
-        clock.setTextColor(0xFFD8E2F2);
+        clock.setTextColor(0xFFF0F5FF);
         clock.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cLp.setMarginEnd(Math.round(screenW * 0.012f));
-        bar.addView(clock, cLp);
+        cLp.setMarginEnd(Math.round(screenW * 0.010f));
+        rightRow.addView(clock, cLp);
 
-        bar.addView(buildProfileButton(iconBtnSize), new LinearLayout.LayoutParams(iconBtnSize, iconBtnSize));
+        rightRow.addView(buildProfileButton(iconBtnSize), new LinearLayout.LayoutParams(iconBtnSize, iconBtnSize));
+        rightPillWrap.addView(rightRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bar.addView(rightPillWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         updateWifiBadge();
         return bar;
     }
 
+    private boolean isTopTabFocused() {
+        View cur = getCurrentFocus();
+        if (cur == null) return false;
+        for (TextView tv : tabViews) {
+            if (tv == cur) return true;
+        }
+        return false;
+    }
+
     private TextView makeNavTab(int tabIdx, String label, boolean glassPillStyle) {
         TextView tab = new TextView(this);
         tab.setId(View.generateViewId());
+        tab.setSoundEffectsEnabled(false);
         tab.setText(label);
         tab.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.021f);
@@ -1145,6 +1321,9 @@ public class MainActivity extends Activity {
             if (heroPlayBtnView != null && heroPlayBtnView.getVisibility() == View.VISIBLE) {
                 return heroPlayBtnView;
             }
+            if (greetSearchBtn != null && greetSearchBtn.getVisibility() == View.VISIBLE) {
+                return greetSearchBtn;
+            }
             if (yourAppsRv != null) {
                 RecyclerView.ViewHolder vh = yourAppsRv.findViewHolderForAdapterPosition(0);
                 if (vh != null && vh.itemView != null) return vh.itemView;
@@ -1166,26 +1345,43 @@ public class MainActivity extends Activity {
         profileBtn = new FrameLayout(this);
         profileBtn.setFocusable(true);
         profileBtn.setFocusableInTouchMode(true);
+        profileBtn.setSoundEffectsEnabled(false);
+        int ringInset = Math.max(2, Math.round(avatarSize * 0.05f));
+        profileBtn.setPadding(ringInset, ringInset, ringInset, ringInset);
 
         profileIconView = new ImageView(this);
-        int pPad = Math.round(avatarSize * 0.24f);
-        profileIconView.setPadding(pPad, pPad, pPad, pPad);
-        profileIconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        profileIconView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        profileIconView.setClipToOutline(true);
+        profileIconView.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
         profileBtn.addView(profileIconView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         profileInitialView = new TextView(this);
         profileInitialView.setTextColor(0xFFF0F5FF);
         profileInitialView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        profileInitialView.setTextSize(TypedValue.COMPLEX_UNIT_PX, avatarSize * 0.46f);
+        profileInitialView.setTextSize(TypedValue.COMPLEX_UNIT_PX, avatarSize * 0.44f);
         profileInitialView.setGravity(Gravity.CENTER);
+        profileInitialView.setVisibility(View.GONE);
         profileBtn.addView(profileInitialView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         profileBtn.setOnFocusChangeListener((v, hasFocus) -> {
             styleAvatar(profileBtn, hasFocus);
-            animateFocusScale(v, hasFocus, 1.12f);
-            if (hasFocus) ambientGlow.animateToColor(LauncherPrefs.getProfileColor(this));
+            animateFocusScale(v, hasFocus, 1.14f);
+            if (hasFocus) ambientGlow.animateToColor(0xFF3E6AE1);
+        });
+        profileBtn.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                MotionEngine.triggerBoundaryBounce(v, View.FOCUS_RIGHT);
+                if (navSounds != null) navSounds.playLimit();
+                return true;
+            }
+            return false;
         });
         profileBtn.setOnClickListener(v -> showProfileDialog());
         refreshProfileAvatar();
@@ -1195,16 +1391,17 @@ public class MainActivity extends Activity {
     private void refreshProfileAvatar() {
         if (profileBtn == null) return;
         String avatar = LauncherPrefs.getProfileAvatar(this);
-        String name = LauncherPrefs.getProfileName(this);
-        if (LauncherPrefs.AVATAR_INITIAL.equals(avatar)) {
+        Bitmap bmp = AvatarCatalog.loadBitmap(this, avatar);
+        if (bmp != null) {
+            profileInitialView.setVisibility(View.GONE);
+            profileIconView.setVisibility(View.VISIBLE);
+            profileIconView.setImageBitmap(bmp);
+        } else {
+            String name = LauncherPrefs.getProfileName(this);
             profileIconView.setVisibility(View.GONE);
             profileInitialView.setVisibility(View.VISIBLE);
             String letter = (!name.isEmpty()) ? name.substring(0, 1).toUpperCase(Locale.US) : "G";
             profileInitialView.setText(letter);
-        } else {
-            profileInitialView.setVisibility(View.GONE);
-            profileIconView.setVisibility(View.VISIBLE);
-            profileIconView.setImageResource(LauncherPrefs.avatarIconRes(avatar));
         }
         styleAvatar(profileBtn, profileBtn.hasFocus());
     }
@@ -1343,45 +1540,91 @@ public class MainActivity extends Activity {
         tv.setBackground(d);
     }
 
+    private View viewForTab(int tab) {
+        if (tab == TAB_HOME) return homeScrollView;
+        if (tab == TAB_APPS) return appsTabView;
+        if (tab == TAB_LIBRARY) return libraryTabView;
+        return settingsTabView;
+    }
+
     private void selectTab(int tab, boolean moveFocusToContent) {
+        int prevTab = activeTab;
         boolean changed = (tab != activeTab);
         activeTab = tab;
         if (changed && navSounds != null) navSounds.playTab();
-        for (int i = 0; i < tabViews.length; i++) {
-            if (tabViews[i] != null) styleTab(tabViews[i], i == activeTab, tabViews[i].hasFocus(), false);
+        if (morphingTabBar != null) {
+            morphingTabBar.setActiveTab(activeTab, changed);
         }
 
         updateHeroBackdropVisibility(changed);
 
-        View targetView = (tab == TAB_HOME) ? homeScrollView
-                : (tab == TAB_APPS) ? appsTabView
-                : (tab == TAB_LIBRARY) ? libraryTabView
-                : settingsTabView;
+        View prevView = viewForTab(prevTab);
+        View targetView = viewForTab(tab);
 
-        homeScrollView.setVisibility(tab == TAB_HOME ? View.VISIBLE : View.GONE);
-        appsTabView.setVisibility(tab == TAB_APPS ? View.VISIBLE : View.GONE);
-        libraryTabView.setVisibility(tab == TAB_LIBRARY ? View.VISIBLE : View.GONE);
-        settingsTabView.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        // Cancel any lingering transitions cleanly (zero layout shift & instant responsiveness!)
+        View[] allTabs = {homeScrollView, appsTabView, libraryTabView, settingsTabView};
+        for (View v : allTabs) {
+            if (v == null) continue;
+            v.animate().cancel();
+            if (v != targetView && (!changed || v != prevView)) {
+                v.setVisibility(View.GONE);
+                v.setAlpha(1f);
+                v.setTranslationX(0f);
+            }
+        }
 
         if (changed && targetView != null) {
-            // Exact Proto_C smooth cross-dissolve + gentle scale settle (220ms)
-            targetView.animate().cancel();
+            // Pattern 2: Fade-Through & Subtle Shared-Axis Slide (18px shift, 300ms, cubic-bezier(0.22, 1, 0.36, 1))
+            int dir = (tab > prevTab) ? 1 : -1;
+            float shiftPx = Math.round(screenW * 0.0095f); // ~18px at 1080p (15-20px spec)
+
+            if (prevView != null && prevView != targetView && prevView.getVisibility() == View.VISIBLE) {
+                final int fadingTab = prevTab;
+                prevView.animate()
+                        .alpha(0f)
+                        .translationX(-dir * shiftPx)
+                        .setDuration(220)
+                        .withLayer()
+                        .setInterpolator(tvosEase)
+                        .withEndAction(() -> {
+                            if (activeTab != fadingTab) {
+                                prevView.setVisibility(View.GONE);
+                                prevView.setAlpha(1f);
+                                prevView.setTranslationX(0f);
+                            }
+                        }).start();
+            }
+            targetView.setVisibility(View.VISIBLE);
+            targetView.bringToFront();
             targetView.setAlpha(0f);
-            targetView.setScaleX(0.990f);
-            targetView.setScaleY(0.990f);
-            targetView.setTranslationX(0f);
+            targetView.setScaleX(1f);
+            targetView.setScaleY(1f);
             targetView.setTranslationY(0f);
-            targetView.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                    .setDuration(220).setInterpolator(smoothOut).start();
+            targetView.setTranslationX(dir * shiftPx);
+            targetView.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .setDuration(300)
+                    .withLayer()
+                    .setInterpolator(tvosEase)
+                    .start();
+        } else if (targetView != null) {
+            targetView.setVisibility(View.VISIBLE);
+            targetView.setAlpha(1f);
+            targetView.setTranslationX(0f);
         }
+
         if (tab == TAB_HOME && homeScrollView != null) {
-            homeScrollView.smoothScrollTo(0, 0);
+            if (homeScrollView.getScrollY() != 0) homeScrollView.scrollTo(0, 0);
         } else if (tab == TAB_LIBRARY) {
+            if (libraryTabView != null && libraryTabView.getScrollY() != 0) libraryTabView.scrollTo(0, 0);
+            if (libraryDirty) rebuildLibraryPerAppRows();
             if (isOnline()) NuvioCloudSync.syncIfSignedIn(this, false);
-            rebuildLibraryPerAppRows();
         } else if (tab == TAB_SETTINGS) {
+            if (settingsTabView != null && settingsTabView.getScrollY() != 0) settingsTabView.scrollTo(0, 0);
             refreshSettingsSummary();
         }
+        updateTopBarForScroll(0);
 
         if (moveFocusToContent) {
             if (tab == TAB_HOME) {
@@ -1427,8 +1670,10 @@ public class MainActivity extends Activity {
         scroll.setSmoothScrollingEnabled(true);
         scroll.setClipChildren(false);
         scroll.setClipToPadding(false);
-        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) ->
-                updateHeroBackdropVisibility(false));
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            updateHeroBackdropVisibility(false);
+            if (activeTab == TAB_HOME) updateTopBarForScroll(scrollY);
+        });
 
         homeColumn = new LinearLayout(this);
         homeColumn.setOrientation(LinearLayout.VERTICAL);
@@ -1463,6 +1708,8 @@ public class MainActivity extends Activity {
         nuvioSeriesRv = null;
         nuvioSeriesAdapter = null;
         cinemaGreetingTitle = null;
+        greetSearchBtn = null;
+        greetCustomizeBtn = null;
 
         int contentW = screenW - 2 * outerPad;
         buildCinemaHeroSection(homeColumn);
@@ -1523,8 +1770,11 @@ public class MainActivity extends Activity {
             LinearLayout btns = new LinearLayout(this);
             btns.setOrientation(LinearLayout.HORIZONTAL);
             btns.setClipChildren(false);
+            btns.setClipToPadding(false);
 
-            View searchPill = makeOutlinePillButton("Search Apps & Movies", false);
+            View searchPill = makeOutlinePillButton("Search Movies & Series", false);
+            searchPill.setId(View.generateViewId());
+            greetSearchBtn = searchPill;
             searchPill.setOnClickListener(v -> showInteractiveSearchDialog());
             LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1532,14 +1782,39 @@ public class MainActivity extends Activity {
             btns.addView(searchPill, b1);
 
             View customPill = makeOutlinePillButton("Customize Launcher", false);
+            customPill.setId(View.generateViewId());
+            greetCustomizeBtn = customPill;
             customPill.setOnClickListener(v -> selectTab(TAB_SETTINGS, true));
             btns.addView(customPill);
+
+            searchPill.setNextFocusLeftId(searchPill.getId());
+            searchPill.setNextFocusRightId(customPill.getId());
+            customPill.setNextFocusLeftId(searchPill.getId());
+            customPill.setNextFocusRightId(customPill.getId());
+            searchPill.setOnKeyListener((v, kc, ev) -> {
+                if (ev.getAction() == KeyEvent.ACTION_DOWN && kc == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    MotionEngine.triggerBoundaryBounce(v, View.FOCUS_LEFT);
+                    if (navSounds != null) navSounds.playLimit();
+                    return true;
+                }
+                return false;
+            });
+            customPill.setOnKeyListener((v, kc, ev) -> {
+                if (ev.getAction() == KeyEvent.ACTION_DOWN && kc == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    MotionEngine.triggerBoundaryBounce(v, View.FOCUS_RIGHT);
+                    if (navSounds != null) navSounds.playLimit();
+                    return true;
+                }
+                return false;
+            });
 
             greetCard.addView(btns);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = Math.round(screenH * 0.022f);
+            lp.leftMargin = outerPad;
+            lp.rightMargin = outerPad;
+            lp.bottomMargin = Math.round(screenH * 0.028f);
             parent.addView(greetCard, lp);
             return;
         }
@@ -1560,18 +1835,31 @@ public class MainActivity extends Activity {
         heroText.setClipToPadding(false);
         heroText.setPadding(outerPad, Math.round(screenH * 0.015f), outerPad, Math.round(screenH * 0.014f));
 
-        // 1. Sleek Prototype C Source Pill: [▷ Nuvio]
+        // 1. Sleek Liquid Glass Source Pill: [▷ Nuvio]
+        float srcRad = screenH * 0.04f;
+        LiquidGlassView srcGlass = new LiquidGlassView(this, srcRad, 0xA6131C2D);
+        srcGlass.setSpecStrength(0.88f);
+        FrameLayout srcPillOuter = new FrameLayout(this) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                int w = getMeasuredWidth(), h = getMeasuredHeight();
+                if (w > 0 && h > 0) {
+                    srcGlass.measure(
+                            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+                }
+            }
+        };
+        srcPillOuter.addView(srcGlass, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout srcPillWrap = new LinearLayout(this);
         srcPillWrap.setOrientation(LinearLayout.HORIZONTAL);
         srcPillWrap.setGravity(Gravity.CENTER_VERTICAL);
         int spX = Math.round(screenW * 0.0085f);
         int spY = Math.round(screenH * 0.0055f);
         srcPillWrap.setPadding(spX, spY, Math.round(screenW * 0.010f), spY);
-        GradientDrawable srcBg = new GradientDrawable();
-        srcBg.setColor(0x94151D2C);
-        srcBg.setCornerRadius(screenH * 0.04f);
-        srcBg.setStroke(1, 0x2AFFFFFF);
-        srcPillWrap.setBackground(srcBg);
 
         ImageView srcDot = new ImageView(this);
         srcDot.setImageResource(R.drawable.ic_play);
@@ -1587,11 +1875,13 @@ public class MainActivity extends Activity {
         heroSourcePill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         heroSourcePill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0165f);
         srcPillWrap.addView(heroSourcePill);
+        srcPillOuter.addView(srcPillWrap, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams pillRowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pillRowLp.bottomMargin = Math.round(screenH * 0.014f);
-        heroText.addView(srcPillWrap, pillRowLp);
+        heroText.addView(srcPillOuter, pillRowLp);
 
         // 2. Official logo PNG (when crisp) or Giant Regular-Weight ALL-CAPS Editorial Title (exact Prototype C!)
         heroLogoImage = new ImageView(this);
@@ -1769,43 +2059,7 @@ public class MainActivity extends Activity {
         return tv;
     }
 
-    /**
-     * Full-bleed Prototype C Hero Backdrop framing: fills the ENTIRE 1920x1080 viewport edge-to-edge
-     * behind the transparent Top Bar and behind the Trending row with zero vertical cut line!
-     */
-    private void applyHeroBackdropMatrix(Bitmap bmp) {
-        if (heroBackdropImage == null || bmp == null || bmp.isRecycled()) return;
-        int vw = heroBackdropImage.getWidth();
-        int vh = heroBackdropImage.getHeight();
-        int bw = bmp.getWidth();
-        int bh = bmp.getHeight();
-        if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return;
-
-        float aspect = (float) bw / (float) bh;
-        float scale;
-        float dx;
-        float dy;
-
-        if (aspect >= 1.25f) {
-            // Standard 16:9 / 2.39:1 widescreen backdrop: fill 100% of full screen cleanly!
-            scale = Math.max((float) vw / (float) bw, (float) vh / (float) bh);
-            float drawnW = bw * scale;
-            float drawnH = bh * scale;
-            // Slightly bias right so faces/characters sit right-of-center while left edge still fills cleanly
-            dx = (vw - drawnW) * 0.35f;
-            dy = (vh - drawnH) * 0.14f;
-        } else {
-            // Portrait poster fallback: fit full height on right stage cleanly without forehead zoom!
-            scale = (float) vh / (float) bh;
-            dx = vw - (bw * scale) - (vw * 0.06f);
-            dy = 0f;
-        }
-
-        Matrix m = new Matrix();
-        m.setScale(scale, scale);
-        m.postTranslate(dx, dy);
-        heroBackdropImage.setImageMatrix(m);
-    }
+    // HeroStageView handles universal framing + seamless 4-edge feathering for every aspect ratio!
 
     // --- YOUR APPS ROW (Prototype C: 7 wide borderless brand cards + 8th peeking on right, zero clutter labels on Home!) ---
     private void buildYourAppsSection(LinearLayout parent, int contentW) {
@@ -1862,7 +2116,7 @@ public class MainActivity extends Activity {
 
         int trendGap = Math.round(screenW * 0.014f);
         int trendCardW = Math.round((screenW - outerPad - 4.35f * trendGap) / 5.20f);
-        int trendCardH = Math.round(trendCardW * 0.56f);
+        int trendCardH = Math.round(trendCardW * 0.5625f);
 
         trendingRv = makeHorizontalRow();
         int extraY = Math.round(screenH * 0.010f);
@@ -1877,7 +2131,7 @@ public class MainActivity extends Activity {
 
         LinearLayout.LayoutParams trSecLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        trSecLp.bottomMargin = Math.round(screenH * 0.014f);
+        trSecLp.bottomMargin = Math.round(screenH * 0.026f);
         parent.addView(trendingSectionContainer, trSecLp);
     }
 
@@ -1899,7 +2153,7 @@ public class MainActivity extends Activity {
 
         int gap = Math.round(screenW * 0.014f);
         int cardW = Math.round((screenW - outerPad - 4.35f * gap) / 5.20f);
-        int cardH = Math.round(cardW * 0.56f);
+        int cardH = Math.round(cardW * 0.5625f);
 
         nuvioSeriesRv = makeHorizontalRow();
         int extraY = Math.round(screenH * 0.010f);
@@ -1914,7 +2168,7 @@ public class MainActivity extends Activity {
 
         LinearLayout.LayoutParams secLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        secLp.bottomMargin = Math.round(screenH * 0.014f);
+        secLp.bottomMargin = Math.round(screenH * 0.026f);
         parent.addView(nuvioSeriesSectionContainer, secLp);
     }
 
@@ -2028,6 +2282,11 @@ public class MainActivity extends Activity {
                 && homeUpdateFooter.getVisibility() == View.VISIBLE;
 
         if (direction == View.FOCUS_DOWN) {
+            if (focused == greetSearchBtn || focused == greetCustomizeBtn) {
+                if (hasFeatured) return firstVisibleItemOf(trendingRv);
+                if (hasNuvio) return firstVisibleItemOf(nuvioSeriesRv);
+                return firstVisibleItemOf(yourAppsRv);
+            }
             if (heroCardView != null && isDescendantOf(focused, heroCardView)) {
                 if (hasFeatured) return firstVisibleItemOf(trendingRv);
                 if (hasNuvio) return firstVisibleItemOf(nuvioSeriesRv);
@@ -2080,6 +2339,9 @@ public class MainActivity extends Activity {
                 if (heroPlayBtnView != null && heroPlayBtnView.getVisibility() == View.VISIBLE) {
                     return heroPlayBtnView;
                 }
+                if (greetSearchBtn != null && greetSearchBtn.getVisibility() == View.VISIBLE) {
+                    return greetSearchBtn;
+                }
                 return null;
             }
             if (nuvioSeriesRv != null && isDescendantOf(focused, nuvioSeriesRv)) {
@@ -2087,11 +2349,17 @@ public class MainActivity extends Activity {
                 if (heroPlayBtnView != null && heroPlayBtnView.getVisibility() == View.VISIBLE) {
                     return heroPlayBtnView;
                 }
+                if (greetSearchBtn != null && greetSearchBtn.getVisibility() == View.VISIBLE) {
+                    return greetSearchBtn;
+                }
                 return null;
             }
             if (trendingRv != null && isDescendantOf(focused, trendingRv)) {
                 if (heroPlayBtnView != null && heroPlayBtnView.getVisibility() == View.VISIBLE) {
                     return heroPlayBtnView;
+                }
+                if (greetSearchBtn != null && greetSearchBtn.getVisibility() == View.VISIBLE) {
+                    return greetSearchBtn;
                 }
                 return null; // Route UP cleanly to active top tab
             }
@@ -2149,21 +2417,21 @@ public class MainActivity extends Activity {
         homeFeedbackActionPill = new TextView(this);
         homeFeedbackActionPill.setId(View.generateViewId());
         homeFeedbackActionPill.setText("Feedback");
-        homeFeedbackActionPill.setTextColor(0xFFF0F5FF);
-        homeFeedbackActionPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        homeFeedbackActionPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
+        homeFeedbackActionPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        homeFeedbackActionPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0185f);
         homeFeedbackActionPill.setGravity(Gravity.CENTER);
-        int bPadX = Math.round(screenW * 0.020f);
-        int bPadY = Math.round(screenH * 0.0115f);
+        int bPadX = Math.round(screenW * 0.018f);
+        int bPadY = Math.round(screenH * 0.011f);
         homeFeedbackActionPill.setPadding(bPadX, bPadY, bPadX, bPadY);
+        homeFeedbackActionPill.setMinHeight(Math.round(screenH * 0.046f));
         homeFeedbackActionPill.setFocusable(true);
         homeFeedbackActionPill.setFocusableInTouchMode(true);
         homeFeedbackActionPill.setClickable(true);
+        homeFeedbackActionPill.setSoundEffectsEnabled(false);
         styleOutlineButton(homeFeedbackActionPill, false);
         homeFeedbackActionPill.setOnFocusChangeListener((v, hasFocus) -> {
             styleOutlineButton(homeFeedbackActionPill, hasFocus);
-            homeFeedbackActionPill.setTextColor(hasFocus ? Color.WHITE : 0xFFE6EEFF);
-            animateFocusScale(v, hasFocus, 1.08f);
+            animateFocusScale(v, hasFocus, 1.06f);
             if (hasFocus) {
                 ambientGlow.animateToColor(0xFF3E6AE1);
                 smoothScrollHomeTo(homeUpdateFooter);
@@ -2172,24 +2440,25 @@ public class MainActivity extends Activity {
         homeFeedbackActionPill.setOnClickListener(v -> showFeedbackQrDialog());
         LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fbLp.rightMargin = Math.round(screenW * 0.012f);
+        fbLp.rightMargin = Math.round(screenW * 0.010f);
         homeUpdateFooter.addView(homeFeedbackActionPill, fbLp);
 
         homeUpdateActionPill = new TextView(this);
         homeUpdateActionPill.setId(View.generateViewId());
         homeUpdateActionPill.setText("Check for Updates");
-        homeUpdateActionPill.setTextColor(0xFF0A101E);
-        homeUpdateActionPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        homeUpdateActionPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
+        homeUpdateActionPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        homeUpdateActionPill.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0185f);
         homeUpdateActionPill.setGravity(Gravity.CENTER);
         homeUpdateActionPill.setPadding(bPadX, bPadY, bPadX, bPadY);
+        homeUpdateActionPill.setMinHeight(Math.round(screenH * 0.046f));
         homeUpdateActionPill.setFocusable(true);
         homeUpdateActionPill.setFocusableInTouchMode(true);
         homeUpdateActionPill.setClickable(true);
-        stylePlayButton(homeUpdateActionPill, false);
+        homeUpdateActionPill.setSoundEffectsEnabled(false);
+        styleOutlineButton(homeUpdateActionPill, false);
         homeUpdateActionPill.setOnFocusChangeListener((v, hasFocus) -> {
-            stylePlayButton(homeUpdateActionPill, hasFocus);
-            animateFocusScale(v, hasFocus, 1.08f);
+            styleOutlineButton(homeUpdateActionPill, hasFocus);
+            animateFocusScale(v, hasFocus, 1.06f);
             if (hasFocus) {
                 ambientGlow.animateToColor(0xFF3E6AE1);
                 smoothScrollHomeTo(homeUpdateFooter);
@@ -2704,20 +2973,23 @@ public class MainActivity extends Activity {
     private View makeOutlinePillButton(String text, boolean partOfHero) {
         TextView btn = new TextView(this);
         btn.setText(text);
-        btn.setTextColor(0xFFF0F5FF);
+        btn.setSingleLine(true);
+        btn.setTextColor(0xFFEBF2FF);
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.020f);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0185f);
         btn.setGravity(Gravity.CENTER);
-        int hPad = Math.round(screenW * 0.016f);
-        int vPad = Math.round(screenH * 0.011f);
+        int hPad = Math.round(screenW * 0.0165f);
+        int vPad = Math.round(screenH * 0.0105f);
         btn.setPadding(hPad, vPad, hPad, vPad);
+        btn.setMinHeight(Math.round(screenH * 0.046f));
         btn.setFocusable(true);
         btn.setFocusableInTouchMode(true);
+        btn.setSoundEffectsEnabled(false);
         styleOutlineButton(btn, false);
         btn.setOnFocusChangeListener((v, hasFocus) -> {
             if (partOfHero) heroFocused = hasFocus;
             styleOutlineButton(btn, hasFocus);
-            animateFocusScale(v, hasFocus, 1.08f);
+            animateFocusScale(v, hasFocus, 1.06f);
             if (hasFocus && partOfHero) {
                 ambientGlow.animateToColor(0xFF5A6EE0);
                 smoothScrollHomeTo(heroCardView);
@@ -2729,10 +3001,14 @@ public class MainActivity extends Activity {
     private void styleOutlineButton(View v, boolean focused) {
         GradientDrawable d = new GradientDrawable();
         d.setCornerRadius(screenH * 0.05f);
-        d.setColor(focused ? 0x55FFFFFF : 0x3310182B);
-        d.setStroke(Math.max(2, Math.round(screenH * (focused ? 0.0036f : 0.0020f))),
-                focused ? Color.WHITE : 0x77FFFFFF);
+        d.setColor(focused ? Color.WHITE : 0x6616233A);
+        d.setStroke(focused ? 2 : 1, focused ? Color.WHITE : 0x4EFFFFFF);
         v.setBackground(d);
+        if (v instanceof TextView) {
+            TextView tv = (TextView) v;
+            tv.setTextColor(focused ? 0xFF0A0F1A : 0xFFEBF2FF);
+            tv.setTypeface(Typeface.create("sans-serif-medium", focused ? Typeface.BOLD : Typeface.NORMAL));
+        }
     }
 
     private void styleHeroSourcePill(TextView tv, boolean focused) {
@@ -2780,11 +3056,14 @@ public class MainActivity extends Activity {
         return tv;
     }
 
-    // STRICTLY LOCKED HORIZONTAL ROW — LEFT/RIGHT NEVER ESCAPES UPWARD!
+    // STRICTLY LOCKED HORIZONTAL ROW with Apple tvOS 3D Boundary Nudge Bounce & tactile limit sound!
     private RecyclerView makeHorizontalRow() {
         LockedHorizontalRecyclerView rv = new LockedHorizontalRecyclerView(this);
-        int extra = Math.round(screenH * 0.010f);
+        int extra = Math.round(screenH * 0.015f);
         rv.setPadding(0, extra, 0, extra);
+        rv.setOnBoundaryHitListener((edgeCard, dir) -> {
+            if (navSounds != null) navSounds.playLimit();
+        });
         return rv;
     }
 
@@ -2862,10 +3141,6 @@ public class MainActivity extends Activity {
         if (highlights.isEmpty()) return;
         highlightIndex = (highlightIndex + delta + highlights.size()) % highlights.size();
         renderCurrentHighlight(true);
-        if (userInitiated) {
-            HighlightsRepository.Highlight cur = highlights.get(highlightIndex);
-            showFeedback((highlightIndex + 1) + "/" + highlights.size() + "  •  " + cur.title);
-        }
     }
 
     private void renderCurrentHighlight(boolean animate) {
@@ -2947,30 +3222,36 @@ public class MainActivity extends Activity {
 
         // Prototype C always uses crisp flush-left ALL-CAPS editorial typography (never off-center third-party logo PNGs!)
 
-        // Load crisp full-HD 1920px hero backdrop — ALWAYS prefer HD remote backdrop over small local thumb (optimizes Continue Watching quality!)
+        // Load crisp 720p HD RGB_565 hero backdrop into HeroStageView (4.5x less Native Heap, instant GPU upload!)
         boolean hasImg = (h.backgroundUrl != null && !h.backgroundUrl.isEmpty())
                 || (h.posterUrl != null && !h.posterUrl.isEmpty())
                 || (h.thumbPath != null && !h.thumbPath.isEmpty());
-        if (heroBackdropImage != null && hasImg) {
+        if (heroStageView != null && hasImg) {
             ImageLoader.loadPreferUrlThenFile(h.backgroundUrl, h.posterUrl, h.thumbPath,
-                    screenW, screenH, bmp -> {
-                if (heroBackdropImage == null || highlights.isEmpty()
+                    1280, 720, bmp -> {
+                if (heroStageView == null || highlights.isEmpty()
                         || !loadId.equals(highlights.get(highlightIndex).id)) return;
                 if (bmp != null) {
-                    heroBackdropBitmap = bmp;
-                    heroBackdropImage.setImageBitmap(bmp);
-                    applyHeroBackdropMatrix(bmp);
-                    heroBackdropImage.setAlpha(0f);
-                    heroBackdropImage.animate().alpha(1.0f)
-                            .setDuration(360).setInterpolator(smoothOut).start();
+                    heroStageView.setBackdrop(bmp, animate);
+                    applyPosterAmbientFromBitmap(bmp);
+                    prefetchNextHeroBackdrop();
                 } else {
-                    heroBackdropBitmap = null;
-                    heroBackdropImage.animate().alpha(0f).setDuration(200).start();
+                    heroStageView.clearBackdrop();
                 }
             });
-        } else if (heroBackdropImage != null) {
-            heroBackdropBitmap = null;
-            heroBackdropImage.animate().alpha(0f).setDuration(200).start();
+        } else if (heroStageView != null) {
+            heroStageView.clearBackdrop();
+        }
+    }
+
+    private void prefetchNextHeroBackdrop() {
+        if (highlights.size() <= 1) return;
+        HighlightsRepository.Highlight next = highlights.get((highlightIndex + 1) % highlights.size());
+        if (next == null) return;
+        if ((next.backgroundUrl != null && !next.backgroundUrl.isEmpty())
+                || (next.posterUrl != null && !next.posterUrl.isEmpty())) {
+            ImageLoader.loadPreferUrlThenFile(next.backgroundUrl, next.posterUrl, next.thumbPath,
+                    1280, 720, bmp -> { /* warmed into memory LRU */ });
         }
     }
 
@@ -3076,9 +3357,49 @@ public class MainActivity extends Activity {
         openHighlight(highlights.get(highlightIndex));
     }
 
+    private boolean openInNuvioDirect(String imdbId, String contentType, String title,
+                                      String backdropUrl, String posterUrl, String logoUrl,
+                                      int season, int episode) {
+        if (!isPackageInstalled(HighlightsRepository.PKG_NUVIO)) return false;
+        if (imdbId == null || imdbId.isEmpty()) return false;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setClassName(HighlightsRepository.PKG_NUVIO, "com.nuvio.tv.MainActivity");
+            i.putExtra("contentId", imdbId);
+            String normType = ("series".equalsIgnoreCase(contentType) || "tv".equalsIgnoreCase(contentType))
+                    ? "series" : "movie";
+            i.putExtra("contentType", normType);
+            if (title != null && !title.isEmpty()) i.putExtra("name", title);
+            if (posterUrl != null && !posterUrl.isEmpty()) i.putExtra("poster", posterUrl);
+            if (backdropUrl != null && !backdropUrl.isEmpty()) i.putExtra("backdrop", backdropUrl);
+            if (logoUrl != null && !logoUrl.isEmpty()) i.putExtra("logo", logoUrl);
+            if (season > 0) i.putExtra("season", season);
+            if (episode > 0) i.putExtra("episode", episode);
+            // CLEAR_TASK guarantees Nuvio's MainActivity routes directly to the exact movie/series page
+            // whether Nuvio is cold-started or already open on its Home page!
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            AppCatalog.recordLaunch(this, HighlightsRepository.PKG_NUVIO);
+            startActivity(i);
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     private void openHighlight(HighlightsRepository.Highlight h) {
         if (h == null) return;
+        LauncherPrefs.recordBrowsedGenres(this, h.genresLine + " " + h.metaLine);
         String resolvedPkg = HighlightsRepository.resolvePreferredMediaPkg(this, h.targetPackage);
+        String imdbId = VoiceMovieSearchDialog.extractImdbId(h.id, h.stremioUri);
+        String mediaType = ("series".equalsIgnoreCase(h.type) || "movie".equalsIgnoreCase(h.type))
+                ? h.type : VoiceMovieSearchDialog.extractTypeFromUri(h.stremioUri);
+
+        // Verified direct-to-movie/series page launch for Nuvio TV!
+        if (HighlightsRepository.PKG_NUVIO.equals(resolvedPkg) && !imdbId.isEmpty()) {
+            if (openInNuvioDirect(imdbId, mediaType, h.title, h.backgroundUrl, h.posterUrl, h.logoUrl, -1, -1)) {
+                return;
+            }
+        }
 
         if ((HighlightsRepository.PKG_STREMIO.equals(resolvedPkg)
                 || HighlightsRepository.PKG_NUVIO.equals(resolvedPkg))
@@ -3089,8 +3410,6 @@ public class MainActivity extends Activity {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 AppCatalog.recordLaunch(this, resolvedPkg);
                 startActivity(i);
-                String appName = HighlightsRepository.PKG_NUVIO.equals(resolvedPkg) ? "Nuvio TV" : "Stremio";
-                showFeedback("Opening " + h.title + " in " + appName);
                 return;
             } catch (RuntimeException ignored) {
             }
@@ -3102,7 +3421,6 @@ public class MainActivity extends Activity {
                 if (!resolvedPkg.isEmpty()) i.setPackage(resolvedPkg);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
-                showFeedback("Opening " + h.title);
                 return;
             } catch (RuntimeException ignored) {
             }
@@ -3207,6 +3525,7 @@ public class MainActivity extends Activity {
         if (allCw.isEmpty()) {
             selectedCwFilter = "all";
             cwSectionContainer.setVisibility(View.GONE);
+            libraryDirty = true;
             if (activeTab == TAB_LIBRARY) rebuildLibraryPerAppRows();
             refreshSettingsSummary();
             return;
@@ -3253,6 +3572,7 @@ public class MainActivity extends Activity {
                 if (target != null) target.requestFocus();
             });
         }
+        libraryDirty = true;
         if (activeTab == TAB_LIBRARY) rebuildLibraryPerAppRows();
         refreshSettingsSummary();
     }
@@ -3365,6 +3685,20 @@ public class MainActivity extends Activity {
         allAppsGridRv.setClipChildren(false);
         allAppsGridRv.setClipToPadding(false);
         allAppsGridRv.setItemAnimator(null);
+        int gridPadY = Math.round(screenH * 0.015f);
+        allAppsGridRv.setPadding(0, gridPadY, 0, gridPadY);
+        allAppsGridRv.addItemDecoration(new RecyclerView.ItemDecoration() {
+            @Override
+            public void getItemOffsets(@NonNull Rect outRect, @NonNull View view,
+                                       @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+                int pos = parent.getChildAdapterPosition(view);
+                if (pos == RecyclerView.NO_POSITION) return;
+                int col = pos % cols;
+                outRect.left = (col * gap) / cols;
+                outRect.right = gap - ((col + 1) * gap) / cols;
+                outRect.bottom = Math.round(screenH * 0.022f);
+            }
+        });
         allAppsAdapter = new TileAdapter(cardW, cardH, gap, true, allAppsGridRv, null, false, true);
         allAppsGridRv.setAdapter(allAppsAdapter);
 
@@ -3377,12 +3711,28 @@ public class MainActivity extends Activity {
     // LIBRARY TAB: WATCH LATER, CONTINUE WATCHING & SYNCED LIBRARY (Prototype C Image 3)
     // =========================================================================
     private ScrollView buildLibraryTabView() {
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new ScrollView(this) {
+            @Override
+            public View focusSearch(View focused, int direction) {
+                if (direction == View.FOCUS_UP) {
+                    View inside = FocusFinder.getInstance().findNextFocus(this, focused, View.FOCUS_UP);
+                    if (inside == null || inside == focused) {
+                        restoreTopBarAndScrollTop();
+                        if (navAnchorViews[TAB_LIBRARY] != null) return navAnchorViews[TAB_LIBRARY];
+                    }
+                }
+                return super.focusSearch(focused, direction);
+            }
+        };
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setSmoothScrollingEnabled(true);
         scroll.setClipChildren(true);
         scroll.setClipToPadding(true);
         scroll.setClipToOutline(true);
         scroll.setOutlineProvider(android.view.ViewOutlineProvider.BOUNDS);
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            if (activeTab == TAB_LIBRARY) updateTopBarForScroll(scrollY);
+        });
 
         libraryRowsContainer = new LinearLayout(this);
         libraryRowsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -3425,6 +3775,7 @@ public class MainActivity extends Activity {
 
     private void rebuildLibraryPerAppRows() {
         if (libraryRowsContainer == null) return;
+        libraryDirty = false;
 
         final boolean wasInLibrary = (activeTab == TAB_LIBRARY);
         final boolean focusWasInLibrary = wasInLibrary
@@ -3851,6 +4202,9 @@ public class MainActivity extends Activity {
         scroll.setClipToPadding(true);
         scroll.setClipToOutline(true);
         scroll.setOutlineProvider(android.view.ViewOutlineProvider.BOUNDS);
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            if (activeTab == TAB_SETTINGS) updateTopBarForScroll(scrollY);
+        });
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -3874,7 +4228,7 @@ public class MainActivity extends Activity {
         row1.setClipChildren(false);
 
         TextView[] styleRef = new TextView[1];
-        row1.addView(makeModernCustomizeCard(R.drawable.ic_plus, "Launcher Style", "MN TV v4.1",
+        row1.addView(makeModernCustomizeCard(R.drawable.ic_plus, "Launcher Style", "MN TV Cinema",
                 0xD6263042, cardW, cardH, gap, styleRef, this::showLauncherStylePicker));
         settingsStyleSub = styleRef[0];
 
@@ -3915,21 +4269,19 @@ public class MainActivity extends Activity {
 
         boolean showNuvioCard = HighlightsRepository.hasNuvio(this) || NuvioCloudSync.isSignedIn(this);
         TextView[] nuvioSyncRef = new TextView[1];
+        TextView[] nuvioTitleRef = new TextView[1];
         View syncOrOtaCard = makeModernCustomizeCard(
                 R.drawable.ic_cloud_sync,
                 showNuvioCard ? "Nuvio Cloud Sync" : "Online Updates",
                 showNuvioCard ? NuvioCloudSync.formatShortCardStatus(this) : "Check GitHub Releases for updates",
-                0xD6263042, row2CardW, cardH, row2Gap, nuvioSyncRef, () -> {
+                0xD6263042, row2CardW, cardH, row2Gap, nuvioTitleRef, nuvioSyncRef, () -> {
                     if (HighlightsRepository.hasNuvio(this) || NuvioCloudSync.isSignedIn(this)) {
                         showNuvioCloudSyncDialog();
                     } else {
                         UpdateManager.checkNow(this, false, this::showFeedback, this::updateOtaStatusText);
                     }
                 });
-        if (syncOrOtaCard instanceof LinearLayout && ((LinearLayout) syncOrOtaCard).getChildCount() > 1
-                && ((LinearLayout) syncOrOtaCard).getChildAt(1) instanceof TextView) {
-            settingsNuvioSyncTitle = (TextView) ((LinearLayout) syncOrOtaCard).getChildAt(1);
-        }
+        settingsNuvioSyncTitle = nuvioTitleRef[0];
         settingsNuvioSyncSub = nuvioSyncRef[0];
         row2.addView(syncOrOtaCard);
 
@@ -3939,8 +4291,8 @@ public class MainActivity extends Activity {
                 0xD6263042, row2CardW, cardH, row2Gap, contentRef, this::showHomeContentDialog));
         settingsHomeContentSub = contentRef[0];
 
-        row2.addView(makeModernCustomizeCard(R.drawable.ic_settings, "System & Reset",
-                "Sounds, Welcome Guide or reset defaults",
+        row2.addView(makeModernCustomizeCard(R.drawable.ic_settings, "System & Setup",
+                "Universal TV setup, sounds, guide or reset",
                 0xD6263042, row2CardW, cardH, 0, null, this::showSystemBackupDialog));
 
         LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
@@ -3976,14 +4328,39 @@ public class MainActivity extends Activity {
     private View makeModernCustomizeCard(int iconRes, String title, String desc, int color,
                                          int w, int h, int marginEnd,
                                          TextView[] descOut, Runnable action) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.TOP);
-        int padX = Math.round(screenW * 0.020f);
-        int padY = Math.round(screenH * 0.024f);
-        card.setPadding(padX, padY, padX, padY);
+        return makeModernCustomizeCard(iconRes, title, desc, color, w, h, marginEnd, null, descOut, action);
+    }
+
+    private View makeModernCustomizeCard(int iconRes, String title, String desc, int color,
+                                         int w, int h, int marginEnd,
+                                         TextView[] titleOut, TextView[] descOut, Runnable action) {
+        float cardRadius = screenH * 0.020f;
+        FrameLayout card = new FrameLayout(this);
+        card.setClipChildren(true);
+        card.setClipToPadding(true);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cardRadius);
+            }
+        });
         card.setFocusable(true);
         card.setFocusableInTouchMode(true);
+        card.setSoundEffectsEnabled(false);
+
+        // Real AGSL RuntimeShader / Refractive Liquid Glass surface on Customize cards!
+        LiquidGlassView cardGlass = new LiquidGlassView(this, cardRadius, 0xCC161E2E);
+        cardGlass.setSpecStrength(0.82f);
+        card.addView(cardGlass, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setGravity(Gravity.TOP);
+        int padX = Math.round(screenW * 0.020f);
+        int padY = Math.round(screenH * 0.024f);
+        inner.setPadding(padX, padY, padX, padY);
 
         int iconBoxSz = Math.round(screenH * 0.058f);
         ImageView icon = new ImageView(this);
@@ -3993,13 +4370,12 @@ public class MainActivity extends Activity {
         icon.setColorFilter(0xFFEAF3FF, PorterDuff.Mode.SRC_IN);
         GradientDrawable iBg = new GradientDrawable();
         iBg.setShape(GradientDrawable.OVAL);
-        iBg.setColor(0x28FFFFFF);
-        iBg.setStroke(1, 0x24FFFFFF);
+        iBg.setColor(0x24FFFFFF);
+        iBg.setStroke(1, 0x22FFFFFF);
         icon.setBackground(iBg);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(iconBoxSz, iconBoxSz);
-        card.addView(icon, iLp);
+        inner.addView(icon, new LinearLayout.LayoutParams(iconBoxSz, iconBoxSz));
 
-        card.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+        inner.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
 
         TextView t = new TextView(this);
         t.setText(title);
@@ -4009,7 +4385,8 @@ public class MainActivity extends Activity {
         t.setLetterSpacing(-0.008f);
         t.setMaxLines(1);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(t);
+        inner.addView(t);
+        if (titleOut != null && titleOut.length > 0) titleOut[0] = t;
 
         TextView d = new TextView(this);
         d.setText(desc);
@@ -4020,14 +4397,28 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dLp.topMargin = Math.round(screenH * 0.006f);
-        card.addView(d, dLp);
+        inner.addView(d, dLp);
         if (descOut != null && descOut.length > 0) descOut[0] = d;
 
-        styleSettingsCard(card, color, false);
+        card.addView(inner, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Pattern 3: Crisp 2px solid white focus ring + ~15% internal soft radial white light bloom!
+        RadialBloomOverlay bloom = new RadialBloomOverlay(this, cardRadius, false);
+        card.addView(bloom, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        applyFocusHalo(card, false);
         card.setOnFocusChangeListener((v, hasFocus) -> {
-            styleSettingsCard(card, color, hasFocus);
+            bloom.setFocusedAnimated(hasFocus, tvosEase);
+            applyFocusHalo(card, hasFocus);
             animateFocusScale(v, hasFocus, 1.06f);
+            v.setZ(hasFocus ? 18f : 0f);
             if (hasFocus) ambientGlow.animateToColor(color);
+        });
+        card.setOnHoverListener((v, ev) -> {
+            if (ev.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+            return false;
         });
         card.setOnClickListener(v -> action.run());
 
@@ -4066,18 +4457,19 @@ public class MainActivity extends Activity {
 
     private void styleSettingsCard(View v, int fillColor, boolean focused) {
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                focused ? new int[]{0xE83E4C63, 0xE8242E3F}
+                focused ? new int[]{0xEC3F4E66, 0xEC242F42}
                         : new int[]{0xD8273142, 0xD81D2534});
         d.setCornerRadius(screenH * 0.020f);
-        d.setStroke(Math.max(focused ? 3 : 1, Math.round(screenH * (focused ? 0.0034f : 0.0014f))),
-                focused ? 0xFFFFFFFF : 0x2CFFFFFF);
+        d.setStroke(Math.max(focused ? 4 : 1, Math.round(screenH * (focused ? 0.0042f : 0.0014f))),
+                focused ? 0xF8FFFFFF : 0x2CFFFFFF);
         v.setBackground(d);
-        v.setElevation(focused ? 20f : 4f);
+        applyFocusHalo(v, focused);
     }
 
     private void refreshSettingsSummary() {
         if (settingsStyleSub != null) {
-            settingsStyleSub.setText(LauncherPrefs.launcherStyleName(LauncherPrefs.getLauncherStyle(this)));
+            boolean hasTvOs = isPackageInstalled(LauncherPrefs.PKG_TVOS);
+            settingsStyleSub.setText(hasTvOs ? "MN TV Cinema  •  tvOS Ready" : "MN TV Cinema");
         }
         if (settingsIconSub != null) {
             settingsIconSub.setText(LauncherPrefs.iconStyleName(LauncherPrefs.getIconStyle(this)));
@@ -4105,31 +4497,256 @@ public class MainActivity extends Activity {
                     + (r ? "Series Rows On" : "Series Rows Off"));
         }
         if (settingsSystemSummary != null) {
-            settingsSystemSummary.setText(buildSystemSummary());
+            sysExec.execute(() -> {
+                final String summary = buildSystemSummary();
+                handler.post(() -> {
+                    if (settingsSystemSummary != null && !isFinishing() && !isDestroyed()) {
+                        settingsSystemSummary.setText(summary);
+                    }
+                });
+            });
         }
     }
 
     // =========================================================================
-    // CUSTOMIZATION PICKERS (Launcher Style, Icon Style, Backdrop, Profile)
+    // CUSTOMIZATION PICKERS (Liquid Glass Launcher Style with Secondary tvOS v4.1)
     // =========================================================================
     private void showLauncherStylePicker() {
-        String[] keys = {
-                LauncherPrefs.STYLE_CINEMA
-        };
-        String[] labels = {
-                "MN TV v4.0 (Prototype C)\nFull-bleed Hero + Trending Series + Your apps + tactile zoom & nav sounds"
-        };
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Choose Launcher Style")
-                .setSingleChoiceItems(labels, 0, (dialog, which) -> {
-                    LauncherPrefs.setLauncherStyle(this, keys[which]);
-                    LauncherPrefs.setBackdrop(this, LauncherPrefs.BG_DYNAMIC);
-                    LauncherPrefs.setIconStyle(this, LauncherPrefs.ICON_BRAND);
+        boolean tvosInstalled = isPackageInstalled(LauncherPrefs.PKG_TVOS);
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+
+        float rad = screenH * 0.026f;
+        FrameLayout outer = new FrameLayout(this);
+        outer.setClipChildren(false);
+        outer.setClipToPadding(false);
+
+        LiquidGlassView bgGlass = new LiquidGlassView(this, rad, 0xEC0A1120);
+        bgGlass.setSpecStrength(0.92f);
+        outer.addView(bgGlass, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+        int padX = Math.round(screenW * 0.028f);
+        int padY = Math.round(screenH * 0.028f);
+        root.setPadding(padX, padY, padX, padY);
+
+        TextView title = new TextView(this);
+        title.setText("Choose Launcher Style");
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.030f);
+        root.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("Switch instantly between MN TV Cinema and the secondary tvOS Launcher v4.1");
+        sub.setTextColor(0xFFA0B4D4);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0175f);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = Math.round(screenH * 0.006f);
+        sLp.bottomMargin = Math.round(screenH * 0.024f);
+        root.addView(sub, sLp);
+
+        LinearLayout cardsRow = new LinearLayout(this);
+        cardsRow.setOrientation(LinearLayout.HORIZONTAL);
+        cardsRow.setClipChildren(false);
+        cardsRow.setClipToPadding(false);
+
+        int cardGap = Math.round(screenW * 0.018f);
+        int cardW = Math.round((screenW * 0.66f - cardGap) / 2f);
+        int cardH = Math.round(screenH * 0.25f);
+
+        View mnCard = buildStyleChoiceCard(
+                "MN TV Cinema (v4.6)",
+                "Active Primary",
+                "Full-bleed Cinema Hero, AGSL Liquid Glass, 3D Tilt & Bounce, Voice Movie Search & Random Picker.",
+                0xFF2563EB, cardW, cardH, cardGap, () -> {
+                    LauncherPrefs.setLauncherStyle(this, LauncherPrefs.STYLE_CINEMA);
                     dialog.dismiss();
-                    applyStyleAndRebuild(false, "MN TV v4.0 active");
-                })
-                .setNegativeButton("Close", null)
-                .show();
+                    refreshSettingsSummary();
+                });
+        cardsRow.addView(mnCard);
+
+        View tvosCard = buildStyleChoiceCard(
+                "tvOS Launcher (v4.1)",
+                tvosInstalled ? "Secondary Style  •  Installed" : "Optional  •  Not Installed",
+                "Apple tvOS-inspired Liquid Glass Top Shelf & 3D parallax home launcher (com.sid.tvos).",
+                0xFF7C3AED, cardW, cardH, 0, () -> {
+                    dialog.dismiss();
+                    if (isPackageInstalled(LauncherPrefs.PKG_TVOS)) {
+                        LauncherPrefs.setLauncherStyle(this, LauncherPrefs.STYLE_TVOS);
+                        launchSecondaryTvOsLauncher();
+                    } else {
+                        showFeedback("tvOS Launcher is optional and not installed on this TV");
+                    }
+                });
+        cardsRow.addView(tvosCard);
+
+        LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        crLp.bottomMargin = Math.round(screenH * 0.044f);
+        root.addView(cardsRow, crLp);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        footer.setClipChildren(false);
+
+        View homeAppBtn = makeOutlinePillButton("Set Default System Home", false);
+        homeAppBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            openHomeAppChooser();
+        });
+        LinearLayout.LayoutParams haLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        haLp.setMarginEnd(Math.round(screenW * 0.012f));
+        footer.addView(homeAppBtn, haLp);
+
+        View closeBtn = makeOutlinePillButton("Close", false);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        footer.addView(closeBtn);
+
+        root.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        outer.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dialog.setContentView(outer);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams wlp = win.getAttributes();
+            wlp.width = Math.round(screenW * 0.72f);
+            wlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            wlp.dimAmount = 0.78f;
+            wlp.gravity = Gravity.CENTER;
+            win.setAttributes(wlp);
+        }
+        dialog.show();
+        (tvosInstalled ? tvosCard : mnCard).post(() -> (tvosInstalled ? tvosCard : mnCard).requestFocus());
+    }
+
+    private View buildStyleChoiceCard(String title, String badge, String desc, int accent,
+                                      int w, int h, int marginEnd, Runnable onClick) {
+        float r = screenH * 0.020f;
+        FrameLayout card = new FrameLayout(this);
+        card.setFocusable(true);
+        card.setFocusableInTouchMode(true);
+        card.setClickable(true);
+        card.setSoundEffectsEnabled(false);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+            }
+        });
+
+        LiquidGlassView glass = new LiquidGlassView(this, r, 0xD4162134);
+        glass.setSpecStrength(0.88f);
+        card.addView(glass, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout inner = new LinearLayout(this);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        int px = Math.round(screenW * 0.018f);
+        int py = Math.round(screenH * 0.022f);
+        inner.setPadding(px, py, px, py);
+
+        TextView badgeTv = new TextView(this);
+        badgeTv.setText(badge);
+        badgeTv.setTextColor(Color.WHITE);
+        badgeTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        badgeTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0145f);
+        int bpx = Math.round(screenW * 0.010f);
+        int bpy = Math.round(screenH * 0.0045f);
+        badgeTv.setPadding(bpx, bpy, bpx, bpy);
+        GradientDrawable bBg = new GradientDrawable();
+        bBg.setCornerRadius(screenH * 0.03f);
+        bBg.setColor((accent & 0x00FFFFFF) | 0xCC000000);
+        badgeTv.setBackground(bBg);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.bottomMargin = Math.round(screenH * 0.016f);
+        inner.addView(badgeTv, bLp);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(title);
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.024f);
+        inner.addView(titleTv);
+
+        TextView descTv = new TextView(this);
+        descTv.setText(desc);
+        descTv.setTextColor(0xFFB3C4DF);
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0162f);
+        descTv.setLineSpacing(screenH * 0.004f, 1f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = Math.round(screenH * 0.008f);
+        inner.addView(descTv, dLp);
+
+        card.addView(inner, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        RadialBloomOverlay bloom = new RadialBloomOverlay(this, r, false);
+        card.addView(bloom, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        card.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && navSounds != null) navSounds.playMove();
+            bloom.setFocusedAnimated(hasFocus, MotionEngine.FOCUS_IN_EASE);
+            MotionEngine.animateCardFocus(v, hasFocus, 1.05f);
+            v.setZ(hasFocus ? 20f : 0f);
+        });
+        card.setOnClickListener(v -> {
+            if (navSounds != null) navSounds.playSelect();
+            onClick.run();
+        });
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+        lp.setMarginEnd(marginEnd);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private void launchSecondaryTvOsLauncher() {
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN);
+            i.setClassName(LauncherPrefs.PKG_TVOS, "com.sid.tvos.MainActivity");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(i);
+            return;
+        } catch (RuntimeException ignored) {
+        }
+        launchPackage(LauncherPrefs.PKG_TVOS, "tvOS Launcher");
+    }
+
+    private void openHomeAppChooser() {
+        Intent[] tries = {
+                new Intent(Settings.ACTION_HOME_SETTINGS),
+                new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                new Intent(Settings.ACTION_SETTINGS)
+        };
+        for (Intent i : tries) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (i.resolveActivity(getPackageManager()) != null) {
+                    startActivity(i);
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
     }
 
     private void showIconStylePicker() {
@@ -4165,15 +4782,13 @@ public class MainActivity extends Activity {
 
     private void showBackdropPicker() {
         String[] keys = {
+                LauncherPrefs.BG_POSTER_AMBIENT,
                 LauncherPrefs.BG_DYNAMIC,
-                LauncherPrefs.BG_NORDIC,
-                LauncherPrefs.BG_ZEN_ART,
                 LauncherPrefs.BG_OLED
         };
         String[] labels = {
+                "Poster Ambient — Background adapts smoothly to each movie & series poster color",
                 "Dynamic Glow — Shifts smoothly with focused app color",
-                "Nordic Mountains — Misty alpine fjord at golden dusk",
-                "Red Fuji Art — Woodblock clouds & terracotta mountain",
                 "Pure Midnight — Ultra-clean OLED dark background"
         };
         String cur = LauncherPrefs.getBackdrop(this);
@@ -4495,33 +5110,128 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // PROFILE DIALOG (Profile, Google Account & On-Box Nuvio Cloud Sync)
+    // PROFILE DIALOG (Liquid Glass 56-Avatar Picker — NO Nuvio Sync / Badge Color)
     // =========================================================================
     private void showProfileDialog() {
-        String name = LauncherPrefs.getProfileName(this);
-        boolean hasNuvio = HighlightsRepository.hasNuvio(this) || NuvioCloudSync.isSignedIn(this);
-        List<String> actionList = new ArrayList<>();
-        if (hasNuvio) {
-            actionList.add(NuvioCloudSync.isSignedIn(this)
-                    ? ("Nuvio Cloud Sync (" + NuvioCloudSync.getSignedInEmail(this) + ")")
-                    : "Nuvio Cloud Sync (Connect On-Box)");
-        }
-        actionList.add("Sign in to Google Account");
-        actionList.add("Profile Name (" + name + ")");
-        actionList.add("Profile Icon");
-        actionList.add("Badge Color");
+        ProfileAvatarDialog.show(this, screenW, screenH, navSounds, new ProfileAvatarDialog.Callback() {
+            @Override
+            public void onAvatarSelected(String avatarId) {
+                refreshProfileAvatar();
+            }
 
-        String[] actions = actionList.toArray(new String[0]);
+            @Override
+            public void onEditNameClicked() {
+                showEditProfileNameDialog();
+            }
+
+            @Override
+            public void onGoogleAccountClicked() {
+                openGoogleAccountSignIn();
+            }
+        });
+    }
+
+    private boolean isDefaultHomeLauncher() {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && ri.activityInfo != null
+                    && getPackageName().equals(ri.activityInfo.packageName);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isNotificationTrackerEnabled() {
+        try {
+            String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            if (flat == null || flat.isEmpty()) return false;
+            return flat.contains(getPackageName() + "/" + MediaTrackerService.class.getName())
+                    || flat.contains(getPackageName() + "/.MediaTrackerService");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void openAccessibilitySettingsCompat() {
+        Intent[] tries = {
+                new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                new Intent(Settings.ACTION_SETTINGS)
+        };
+        for (Intent i : tries) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (i.resolveActivity(getPackageManager()) != null) {
+                    startActivity(i);
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void openNotificationListenerSettingsCompat() {
+        Intent[] tries = {
+                new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"),
+                new Intent(Settings.ACTION_APPLICATION_SETTINGS),
+                new Intent(Settings.ACTION_SETTINGS)
+        };
+        for (Intent i : tries) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (i.resolveActivity(getPackageManager()) != null) {
+                    startActivity(i);
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void openInstallUnknownAppsCompat() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (i.resolveActivity(getPackageManager()) != null) {
+                    startActivity(i);
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        openTvSettings();
+    }
+
+    private void showUniversalTvSetupDialog() {
+        String fw = MnTvApplication.detectFirmwareFamily(this);
+        boolean isHome = isDefaultHomeLauncher();
+        boolean a11yOn = BoxHomeService.isServiceEnabled(this);
+        boolean trackerOn = isNotificationTrackerEnabled();
+        boolean otaAllowed = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+
+        String[] items = {
+                "Default Home Launcher:  " + (isHome ? "Active (MN TV)" : "Tap to Set MN TV as Home"),
+                "Home Button & Boot Redirect:  " + (a11yOn ? "Active" : "Tap to Enable Accessibility"),
+                "Real-Time Continue Watching:  " + (trackerOn ? "Active" : "Tap to Enable Notification Access"),
+                "GitHub Online Updates Permission:  " + (otaAllowed ? "Allowed" : "Tap to Allow App Updates"),
+                "Check for GitHub Updates Now"
+        };
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Profile  •  " + name)
-                .setItems(actions, (d, which) -> {
-                    int idx = hasNuvio ? which : (which + 1);
-                    switch (idx) {
-                        case 0: showNuvioCloudSyncDialog(); break;
-                        case 1: openGoogleAccountSignIn(); break;
-                        case 2: showEditProfileNameDialog(); break;
-                        case 3: showAvatarPicturePicker(); break;
-                        case 4: showAvatarColorPicker(); break;
+                .setTitle("Universal TV Setup  •  " + fw + " (Android " + Build.VERSION.RELEASE + ")")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        openHomeAppChooser();
+                    } else if (which == 1) {
+                        openAccessibilitySettingsCompat();
+                    } else if (which == 2) {
+                        openNotificationListenerSettingsCompat();
+                    } else if (which == 3) {
+                        openInstallUnknownAppsCompat();
+                    } else if (which == 4) {
+                        runManualUpdateCheck();
                     }
                 })
                 .setNegativeButton("Close", null)
@@ -4530,21 +5240,25 @@ public class MainActivity extends Activity {
 
     private void showSystemBackupDialog() {
         boolean sndOn = LauncherPrefs.isNavSoundsEnabled(this);
+        String fw = MnTvApplication.detectFirmwareFamily(this);
         String[] actions = {
+                "Universal TV & Firmware Setup (" + fw + ")",
                 "Navigation Sounds: " + (sndOn ? "ON" : "OFF"),
                 "Replay Welcome Screen & Setup Guide",
                 "Reset Defaults (Style, Order, or History)"
         };
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("System & Reset")
+                .setTitle("System & Setup")
                 .setItems(actions, (d, which) -> {
                     if (which == 0) {
+                        showUniversalTvSetupDialog();
+                    } else if (which == 1) {
                         LauncherPrefs.setNavSoundsEnabled(this, !sndOn);
                         showFeedback("Navigation sounds " + (!sndOn ? "enabled" : "muted"));
-                    } else if (which == 1) {
+                    } else if (which == 2) {
                         selectTab(TAB_HOME, false);
                         maybeShowV4WelcomeAndTour(true);
-                    } else if (which == 2) {
+                    } else if (which == 3) {
                         showResetConfirmationDialog();
                     }
                 })
@@ -4832,72 +5546,6 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void showAvatarPicturePicker() {
-        String[] keys = {
-                LauncherPrefs.AVATAR_PERSON,
-                LauncherPrefs.AVATAR_STAR,
-                LauncherPrefs.AVATAR_FILM,
-                LauncherPrefs.AVATAR_TV,
-                LauncherPrefs.AVATAR_CROWN,
-                LauncherPrefs.AVATAR_INITIAL
-        };
-        String[] labels = {
-                "Guest Silhouette",
-                "Star Emblem",
-                "Cinema Film",
-                "Smart TV Screen",
-                "VIP Crown",
-                "Profile Initial Letter (" + LauncherPrefs.getProfileName(this).substring(0, 1).toUpperCase(Locale.US) + ")"
-        };
-        String cur = LauncherPrefs.getProfileAvatar(this);
-        int checked = 0;
-        for (int i = 0; i < keys.length; i++) if (keys[i].equals(cur)) checked = i;
-
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Choose Profile Icon Picture")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    LauncherPrefs.setProfileAvatar(this, keys[which]);
-                    refreshProfileAvatar();
-                    d.dismiss();
-                    showFeedback("Profile icon changed to " + labels[which]);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
-    private void showAvatarColorPicker() {
-        int[] colors = {
-                0xFF1F2A40, // Dark Glass (Default)
-                0xFF1D4ED8, // Midnight Blue
-                0xFF5B3CE0, // Royal Indigo
-                0xFF0E7C66, // Emerald Teal
-                0xFF3A4861, // Steel Slate
-                0xFF111520  // Pure Obsidian
-        };
-        String[] names = {
-                "Dark Glass (Default)",
-                "Midnight Blue",
-                "Royal Indigo",
-                "Emerald Teal",
-                "Steel Slate",
-                "Pure Obsidian"
-        };
-        int cur = LauncherPrefs.getProfileColor(this);
-        int checked = 0;
-        for (int i = 0; i < colors.length; i++) if (colors[i] == cur) checked = i;
-
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Choose Profile Badge Color")
-                .setSingleChoiceItems(names, checked, (d, which) -> {
-                    LauncherPrefs.setProfileColor(this, colors[which]);
-                    refreshProfileAvatar();
-                    d.dismiss();
-                    showFeedback("Profile badge: " + names[which]);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
     private void openGoogleAccountSignIn() {
         try {
             Intent i = new Intent(Settings.ACTION_ADD_ACCOUNT);
@@ -4938,120 +5586,91 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // INTERACTIVE SEARCH, APP OPTIONS, CONTINUE OPTIONS, RESET
+    // VOICE & TEXT MOVIE / TV SERIES SEARCH (NO APP SEARCH, DIRECT DEEP-LINK!)
     // =========================================================================
     private void showInteractiveSearchDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(screenW * 0.020f);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
+        List<HighlightsRepository.Highlight> pool = new ArrayList<>(highlights);
+        if (discoveryItems != null) pool.addAll(discoveryItems);
+        if (nuvioSeriesItems != null) pool.addAll(nuvioSeriesItems);
 
-        EditText input = new EditText(this);
-        input.setHint("Type app, movie, or show name...");
-        input.setSingleLine(true);
-        input.setTextColor(Color.WHITE);
-        input.setHintTextColor(0x88FFFFFF);
-        box.addView(input);
+        activeSearchDialog = new VoiceMovieSearchDialog(this, screenW, screenH, navSounds, pool,
+                new VoiceMovieSearchDialog.Callback() {
+                    @Override
+                    public void onOpenMovieOrSeries(VoiceMovieSearchDialog.MovieResult hit) {
+                        if (hit == null) return;
+                        String targetPkg = HighlightsRepository.resolvePreferredMediaPkg(MainActivity.this, "");
+                        if (HighlightsRepository.PKG_NUVIO.equals(targetPkg) && !hit.id.isEmpty()) {
+                            if (openInNuvioDirect(hit.id, hit.type, hit.title,
+                                    hit.backdropUrl, hit.posterUrl, hit.logoUrl, hit.season, hit.episode)) {
+                                return;
+                            }
+                        }
+                        HighlightsRepository.Highlight hl = new HighlightsRepository.Highlight(
+                                hit.id, hit.type, hit.sourceBadge, hit.title, "",
+                                hit.year, "", "", "", hit.subtitle, "",
+                                hit.backdropUrl, hit.posterUrl, hit.logoUrl, "",
+                                hit.stremioUri, "", targetPkg);
+                        openHighlight(hl);
+                    }
 
-        LinearLayout resultsBox = new LinearLayout(this);
-        resultsBox.setOrientation(LinearLayout.VERTICAL);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(resultsBox);
-        box.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(screenH * 0.34f)));
+                    @Override
+                    public void onToggleWatchLater(VoiceMovieSearchDialog.MovieResult hit) {
+                        if (hit == null) return;
+                        String targetPkg = HighlightsRepository.resolvePreferredMediaPkg(MainActivity.this, "");
+                        HighlightsRepository.Highlight hl = new HighlightsRepository.Highlight(
+                                hit.id, hit.type, hit.sourceBadge, hit.title, "",
+                                hit.year, "", "", "", hit.subtitle, "",
+                                hit.backdropUrl, hit.posterUrl, hit.logoUrl, "",
+                                hit.stremioUri, "", targetPkg);
+                        WatchLaterStore.toggle(MainActivity.this, hl);
+                        updateHeroWatchLaterButton();
+                    }
 
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Search MN TV")
-                .setView(box)
-                .setNeutralButton("Voice Search", (d, w) -> launchSystemVoiceSearch())
-                .setNegativeButton("Close", null)
-                .create();
+                    @Override
+                    public void onRequestSystemVoiceIntent(Intent recognizerIntent) {
+                        try {
+                            startActivityForResult(recognizerIntent, REQ_VOICE_SEARCH);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
 
-        Runnable updateResults = () -> {
-            resultsBox.removeAllViews();
-            String q = input.getText().toString().trim().toLowerCase(Locale.US);
-            int added = 0;
+                    @Override
+                    public boolean hasRecordAudioPermission() {
+                        if (Build.VERSION.SDK_INT < 23) return true;
+                        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                == PackageManager.PERMISSION_GRANTED;
+                    }
 
-            for (AppCatalog.Entry app : allApps) {
-                if (q.isEmpty() || app.label.toLowerCase(Locale.US).contains(q)) {
-                    TextView row = makeSearchResultRow("App  •  " + app.label);
-                    row.setOnClickListener(v -> {
-                        dialog.dismiss();
-                        launchEntry(app);
-                    });
-                    resultsBox.addView(row);
-                    if (++added >= 10) break;
-                }
-            }
-            for (int i = 0; i < highlights.size(); i++) {
-                HighlightsRepository.Highlight h = highlights.get(i);
-                if (!q.isEmpty() && h.title.toLowerCase(Locale.US).contains(q)) {
-                    final int idx = i;
-                    TextView row = makeSearchResultRow("Featured  •  " + h.title);
-                    row.setOnClickListener(v -> {
-                        dialog.dismiss();
-                        highlightIndex = idx;
-                        selectTab(TAB_HOME, false);
-                        renderCurrentHighlight(true);
-                        showHighlightDetailDialog();
-                    });
-                    resultsBox.addView(row);
-                    if (++added >= 15) break;
-                }
-            }
-            for (ContinueWatchingStore.Item cw : ContinueWatchingStore.getAll(this)) {
-                if (!q.isEmpty() && cw.title.toLowerCase(Locale.US).contains(q)) {
-                    TextView row = makeSearchResultRow("Continue (" + cw.appName + ")  •  " + cw.title);
-                    row.setOnClickListener(v -> {
-                        dialog.dismiss();
-                        resumeContinueItem(cw);
-                    });
-                    resultsBox.addView(row);
-                    if (++added >= 20) break;
-                }
-            }
-            if (q.length() >= 2) {
-                ContinueWatchingStore.searchCinemetaAsync(q, hits -> {
-                    if (!q.equals(input.getText().toString().trim().toLowerCase(Locale.US))) return;
-                    for (ContinueWatchingStore.SearchHit hit : hits) {
-                        String kind = "series".equals(hit.type) ? "TV Show" : "Movie";
-                        String yr = !hit.year.isEmpty() ? (" (" + hit.year + ")") : "";
-                        TextView row = makeSearchResultRow("+ " + kind + "  •  " + hit.name + yr + "  [Open / Add]");
-                        row.setOnClickListener(v -> {
-                            dialog.dismiss();
-                            String targetPkg = HighlightsRepository.resolvePreferredMediaPkg(this, "");
-                            String appLabel = targetPkg.isEmpty() ? "App" : AppCatalog.resolveAppName(this, targetPkg);
-                            HighlightsRepository.Highlight searchHl = new HighlightsRepository.Highlight(
-                                    hit.id, hit.type, "Search", hit.name, "",
-                                    hit.year, "", "", "", kind + yr, "",
-                                    hit.backgroundUrl, hit.backgroundUrl, "", "",
-                                    hit.stremioUri, "", targetPkg);
-                            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                                    .setTitle(hit.name + yr)
-                                    .setPositiveButton("Open in " + appLabel, (d2, w2) -> openHighlight(searchHl))
-                                    .setNeutralButton("Add to Watch Later", (d2, w2) -> {
-                                        boolean wlAdded = WatchLaterStore.toggle(this, searchHl);
-                                        updateHeroWatchLaterButton();
-                                        showFeedback(wlAdded
-                                                ? ("Added \"" + hit.name + "\" to Watch Later in Library")
-                                                : ("Removed \"" + hit.name + "\" from Watch Later"));
-                                    })
-                                    .setNegativeButton("Cancel", null)
-                                    .show();
-                        });
-                        resultsBox.addView(row);
+                    @Override
+                    public void requestRecordAudioPermission() {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+                        }
                     }
                 });
-            }
-        };
+        activeSearchDialog.show();
+    }
 
-        input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { updateResults.run(); }
-            @Override public void afterTextChanged(Editable s) {}
-        });
-        updateResults.run();
-        dialog.show();
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_SEARCH && activeSearchDialog != null && activeSearchDialog.isShowing()) {
+            ArrayList<String> matches = (resultCode == RESULT_OK && data != null)
+                    ? data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                    : null;
+            activeSearchDialog.onExternalVoiceResults(matches);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO_PERM && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                && activeSearchDialog != null && activeSearchDialog.isShowing()) {
+            activeSearchDialog.onRecordAudioPermissionGranted();
+        }
     }
 
     private TextView makeSearchResultRow(String text) {
@@ -5304,6 +5923,17 @@ public class MainActivity extends Activity {
 
     private void resumeContinueItem(ContinueWatchingStore.Item item) {
         if (item == null) return;
+        // Direct-to-movie/series page launch for Nuvio TV!
+        if (HighlightsRepository.PKG_NUVIO.equals(item.packageName)) {
+            String imdbId = VoiceMovieSearchDialog.extractImdbId(item.mediaId, item.deepLinkUri);
+            String mType = !item.mediaType.isEmpty() ? item.mediaType
+                    : VoiceMovieSearchDialog.extractTypeFromUri(item.deepLinkUri);
+            if (!imdbId.isEmpty()) {
+                if (openInNuvioDirect(imdbId, mType, item.title, item.posterUrl, item.posterUrl, item.logoUrl, -1, -1)) {
+                    return;
+                }
+            }
+        }
         if (item.deepLinkUri != null && !item.deepLinkUri.isEmpty()) {
             if (item.deepLinkUri.startsWith("stremio://") || item.deepLinkUri.startsWith("nuvio://")) {
                 try {
@@ -5313,7 +5943,6 @@ public class MainActivity extends Activity {
                     }
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     AppCatalog.recordLaunch(this, item.packageName);
-                    showFeedback("Resuming " + item.title + " in " + item.appName + "...");
                     startActivity(i);
                     return;
                 } catch (Exception ignored) {
@@ -5326,7 +5955,6 @@ public class MainActivity extends Activity {
                 }
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 AppCatalog.recordLaunch(this, item.packageName);
-                showFeedback("Resuming " + item.title + "...");
                 startActivity(i);
                 return;
             } catch (Exception ignored) {
@@ -5421,9 +6049,10 @@ public class MainActivity extends Activity {
         String syncTail = (cloudSync != null && !cloudSync.isEmpty()) ? ("  •  " + cloudSync) : "";
 
         String verName = UpdateManager.getInstalledVersionName(this, getPackageName());
+        String fwFamily = MnTvApplication.detectFirmwareFamily(this);
         return String.format(Locale.US,
-                "MN TV v%s  •  Device: %s (%s)  •  Android %s  •  %s  •  Memory: %d MB / %d MB  •  Storage: %.1f GB free / %.1f GB",
-                verName != null ? verName : "4.1", Build.MODEL, Build.HARDWARE, Build.VERSION.RELEASE,
+                "MN TV v%s  •  %s (%s)  •  Android %s  •  %s  •  Memory: %d MB / %d MB  •  Storage: %.1f GB free / %.1f GB",
+                verName != null ? verName : "4.6", Build.MODEL, fwFamily, Build.VERSION.RELEASE,
                 lastNetworkStatusLabel, availMb, totalMb, freeGb, totalGb);
     }
 
@@ -5451,10 +6080,19 @@ public class MainActivity extends Activity {
     }
 
     private void animateFocusScale(View v, boolean focused, float target) {
-        float s = focused ? target : 1.0f;
-        v.animate().scaleX(s).scaleY(s).translationZ(focused ? 12f : 0f)
-                .setDuration(focused ? 185 : 130)
-                .setInterpolator(focused ? focusSpring : smoothOut).start();
+        MotionEngine.animateCardFocus(v, focused, target);
+    }
+
+    /**
+     * Pattern 3: Soft Apple tvOS elevation drop shadow on focused cards & tiles (zero layout shift).
+     */
+    private void applyFocusHalo(View card, boolean focused) {
+        if (card == null) return;
+        if (Build.VERSION.SDK_INT >= 28) {
+            card.setOutlineAmbientShadowColor(focused ? 0xCC000000 : 0x66000000);
+            card.setOutlineSpotShadowColor(focused ? 0xE6000000 : 0x66000000);
+        }
+        card.setElevation(focused ? 24f : 2f);
     }
 
     private Drawable findIconForPackage(String pkg) {
@@ -5513,31 +6151,41 @@ public class MainActivity extends Activity {
             item.setClipToPadding(false);
             item.setFocusable(true);
             item.setFocusableInTouchMode(true);
+            item.setSoundEffectsEnabled(false);
 
             FrameLayout card = new FrameLayout(parent.getContext());
             card.setClipChildren(false);
             item.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
 
-            FrameLayout iconBadge = new FrameLayout(parent.getContext());
-            int badgeSz = Math.round(cardH * 0.72f);
-            iconBadge.setPadding(0, 0, 0, 0);
-            iconBadge.setClipChildren(false);
-            iconBadge.setClipToPadding(false);
-            iconBadge.setClipToOutline(false);
-            FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(badgeSz, badgeSz);
-            badgeLp.gravity = Gravity.CENTER;
+            // Unified Inside-Card Brand Container (supports both Horizontal "[icon] Name" & Stacked icon-above-name!)
+            LinearLayout brandContent = new LinearLayout(parent.getContext());
+            brandContent.setGravity(Gravity.CENTER);
+            brandContent.setClipChildren(false);
+            brandContent.setClipToPadding(false);
+            int innerPadX = Math.round(cardW * 0.08f);
+            brandContent.setPadding(innerPadX, 0, innerPadX, 0);
 
             ImageView iconView = new ImageView(parent.getContext());
             iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iconBadge.addView(iconView, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            brandContent.addView(iconView, new LinearLayout.LayoutParams(
+                    Math.round(cardH * 0.46f), Math.round(cardH * 0.44f)));
 
-            View iconRim = new View(parent.getContext());
-            iconRim.setVisibility(View.GONE);
-            iconBadge.addView(iconRim, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            TextView insideLabel = new TextView(parent.getContext());
+            insideLabel.setSingleLine(true);
+            insideLabel.setEllipsize(TextUtils.TruncateAt.END);
+            insideLabel.setGravity(Gravity.CENTER);
+            brandContent.addView(insideLabel, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            card.addView(iconBadge, badgeLp);
+            FrameLayout.LayoutParams bcLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            bcLp.gravity = Gravity.CENTER;
+            card.addView(brandContent, bcLp);
+
+            // Pattern 3: 2px crisp white focus ring + ~15% internal radial white light bloom!
+            RadialBloomOverlay bloom = new RadialBloomOverlay(parent.getContext(), screenH * 0.018f, false);
+            card.addView(bloom, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             TextView sortPill = new TextView(parent.getContext());
             sortPill.setText("◀  Move  ▶");
@@ -5570,32 +6218,34 @@ public class MainActivity extends Activity {
             lLp.topMargin = Math.round(screenH * (zenDock ? 0.012f : 0.008f));
             item.addView(label, lLp);
 
-            return new VH(item, card, iconBadge, iconView, iconRim, sortPill, label);
+            return new VH(item, card, brandContent, iconView, insideLabel, bloom, sortPill, label);
         }
 
         @Override
         public void onBindViewHolder(@NonNull VH h, int pos) {
             AppCatalog.Entry entry = items.get(pos);
             String rawStyle = LauncherPrefs.getIconStyle(MainActivity.this);
-            // Keep grid labels clean if user chose Zen Spotlight
             String iconStyle = (gridMode && LauncherPrefs.ICON_MINIMAL.equals(rawStyle))
                     ? LauncherPrefs.ICON_DARK_GLASS : rawStyle;
 
             RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    gridMode ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
             if (gridMode) {
-                lp.rightMargin = gap;
-                lp.bottomMargin = Math.round(screenH * 0.022f);
+                lp.rightMargin = 0;
+                lp.bottomMargin = 0;
             } else {
                 lp.rightMargin = (pos == items.size() - 1) ? 0 : gap;
             }
             h.itemView.setLayoutParams(lp);
             h.label.setText(entry.label);
-            h.label.setVisibility(showLabels ? View.VISIBLE : View.GONE);
 
-            // Resize card to square/circle for Circle or Zen Spotlight styles
             boolean circular = LauncherPrefs.ICON_MINIMAL.equals(iconStyle)
                     || LauncherPrefs.ICON_CIRCLE.equals(iconStyle);
+            // Inside-card label renders cleanly in rectangular cards (Brand Cards / Dark Glass),
+            // so external label only displays for circular styles!
+            h.label.setVisibility((circular && showLabels) ? View.VISIBLE : View.GONE);
+
             ViewGroup.LayoutParams clp = h.card.getLayoutParams();
             int targetW = circular ? Math.min(cardW, cardH) : cardW;
             if (clp.width != targetW || clp.height != cardH) {
@@ -5607,6 +6257,8 @@ public class MainActivity extends Activity {
             boolean zenMinimal = LauncherPrefs.ICON_MINIMAL.equals(iconStyle);
             if (entry.specialIconRes != 0) {
                 h.iconView.setImageResource(entry.specialIconRes);
+            } else if (!circular && entry.brandIconRes != 0) {
+                h.iconView.setImageResource(entry.brandIconRes);
             } else if (zenMinimal && entry.rawIcon != null) {
                 h.iconView.setImageDrawable(entry.rawIcon);
             } else if (entry.icon != null) {
@@ -5615,28 +6267,73 @@ public class MainActivity extends Activity {
                 h.iconView.setImageResource(R.drawable.ic_grid);
             }
 
+            // Configure exact inside-card layout matching the user's reference image!
+            if (circular) {
+                h.brandContent.setOrientation(LinearLayout.VERTICAL);
+                h.insideLabel.setVisibility(View.GONE);
+                LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(
+                        Math.round(cardH * 0.66f), Math.round(cardH * 0.66f));
+                h.iconView.setLayoutParams(ivLp);
+            } else if (entry.horizontalBrand) {
+                // Horizontal Iconic Wordmark Card (Nuvio, YouTube, VLC)
+                h.brandContent.setOrientation(LinearLayout.HORIZONTAL);
+                h.insideLabel.setVisibility(View.VISIBLE);
+                h.insideLabel.setText(entry.label);
+                boolean isYt = entry.packageName.contains("youtube");
+                int iconH = Math.round(cardH * (isYt ? 0.34f : 0.46f));
+                int iconW = Math.round(iconH * (isYt ? 1.40f : 1.0f));
+                LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(iconW, iconH);
+                ivLp.setMarginEnd(Math.round(cardW * (isYt ? 0.032f : 0.048f)));
+                h.iconView.setLayoutParams(ivLp);
+                LinearLayout.LayoutParams ilLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                h.insideLabel.setLayoutParams(ilLp);
+                h.insideLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, cardH * (isYt ? 0.255f : 0.275f));
+                h.insideLabel.setTypeface(Typeface.create("sans-serif-medium", isYt ? Typeface.BOLD : Typeface.NORMAL));
+                h.insideLabel.setLetterSpacing(isYt ? -0.04f : -0.01f);
+            } else {
+                // Stacked Inside-Card Layout (SmartTube, Media Center, Chrome, DLNA, Play Store, F-Droid, Downloader, etc.)
+                h.brandContent.setOrientation(LinearLayout.VERTICAL);
+                h.insideLabel.setVisibility(View.VISIBLE);
+                h.insideLabel.setText(entry.label);
+                int iconH = Math.round(cardH * 0.42f);
+                int iconW = Math.round(cardH * 0.50f);
+                LinearLayout.LayoutParams ivLp = new LinearLayout.LayoutParams(iconW, iconH);
+                ivLp.bottomMargin = Math.round(cardH * 0.075f);
+                h.iconView.setLayoutParams(ivLp);
+                LinearLayout.LayoutParams ilLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                h.insideLabel.setLayoutParams(ilLp);
+                h.insideLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, cardH * 0.165f);
+                h.insideLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                h.insideLabel.setLetterSpacing(0f);
+            }
+
             boolean isSorting = (!gridMode && sortingPackage != null
                     && sortingPackage.equals(entry.packageName));
-            applyTileVisuals(h, entry, iconStyle, h.itemView.hasFocus() || isSorting, isSorting);
-            h.card.setScaleX(isSorting ? 1.10f : (h.itemView.hasFocus() ? (circular ? 1.12f : 1.07f) : 1.0f));
-            h.card.setScaleY(isSorting ? 1.10f : (h.itemView.hasFocus() ? (circular ? 1.12f : 1.07f) : 1.0f));
+            boolean isLight = AppCatalog.isLightCard(entry.gradient);
+            h.bloom.setLightCard(isLight);
+            h.bloom.setVisibility(circular ? View.GONE : View.VISIBLE);
+            boolean initFocus = h.itemView.hasFocus() || isSorting;
+            h.bloom.setFocusedImmediate(initFocus);
+            applyTileVisuals(h, entry, iconStyle, initFocus, isSorting);
+            h.card.setScaleX(isSorting ? 1.10f : (h.itemView.hasFocus() ? MotionEngine.TILE_FOCUS_SCALE : 1.0f));
+            h.card.setScaleY(isSorting ? 1.10f : (h.itemView.hasFocus() ? MotionEngine.TILE_FOCUS_SCALE : 1.0f));
             h.card.setTranslationY(isSorting ? -Math.round(screenH * 0.008f) : 0f);
-            h.itemView.setZ(isSorting ? 24f : (h.itemView.hasFocus() ? 16f : 0f));
+            h.itemView.setZ(isSorting ? 24f : (h.itemView.hasFocus() ? 18f : 0f));
 
             h.itemView.setOnFocusChangeListener((v, hasFocus) -> {
                 boolean sortingThis = (!gridMode && sortingPackage != null
                         && sortingPackage.equals(entry.packageName));
-                applyTileVisuals(h, entry, iconStyle, hasFocus || sortingThis, sortingThis);
-                animateFocusScale(h.card, hasFocus || sortingThis,
-                        sortingThis ? 1.12f : (circular ? 1.14f : 1.10f));
-                h.card.animate().translationY(sortingThis ? -Math.round(screenH * 0.008f) : 0f)
-                        .setDuration(140).start();
-                h.iconBadge.animate()
-                        .scaleX((hasFocus || sortingThis) ? 1.08f : 1.0f)
-                        .scaleY((hasFocus || sortingThis) ? 1.08f : 1.0f)
-                        .translationY((hasFocus || sortingThis) ? -2f : 0f)
-                        .setDuration(170).setInterpolator(hasFocus ? focusSpring : smoothOut).start();
-                v.setZ(sortingThis ? 24f : (hasFocus ? 16f : 0f));
+                boolean active = hasFocus || sortingThis;
+                applyTileVisuals(h, entry, iconStyle, active, sortingThis);
+                if (!circular) h.bloom.setFocusedAnimated(active, MotionEngine.FOCUS_IN_EASE);
+                animateFocusScale(h.card, active, sortingThis ? 1.10f : MotionEngine.TILE_FOCUS_SCALE);
+                if (sortingThis) {
+                    h.card.animate().translationY(-Math.round(screenH * 0.008f))
+                            .setDuration(200).setInterpolator(tvosEase).start();
+                }
+                v.setZ(sortingThis ? 24f : (hasFocus ? 20f : 0f));
                 if (hasFocus) {
                     ambientGlow.animateToColor(entry.gradient[0]);
                     if (!gridMode && hostRv != null) {
@@ -5645,6 +6342,10 @@ public class MainActivity extends Activity {
                     }
                     if (scrollSection != null) smoothScrollSection(scrollSection);
                 }
+            });
+            h.itemView.setOnHoverListener((v, ev) -> {
+                if (ev.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+                return false;
             });
             h.itemView.setOnClickListener(v -> {
                 if (tileLongPressHandled) {
@@ -5665,6 +6366,29 @@ public class MainActivity extends Activity {
             });
             h.itemView.setOnKeyListener((v, keyCode, event) -> {
                 if (sortingPackage != null) return false;
+                if (gridMode && event.getAction() == KeyEvent.ACTION_DOWN) {
+                    int adapterPos = h.getBindingAdapterPosition();
+                    if (adapterPos != RecyclerView.NO_POSITION) {
+                        int cols = 6;
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && (adapterPos % cols == 0)) {
+                            MotionEngine.triggerBoundaryBounce(h.card, View.FOCUS_LEFT);
+                            if (navSounds != null) navSounds.playLimit();
+                            return true;
+                        }
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                                && (adapterPos % cols == cols - 1 || adapterPos == items.size() - 1)) {
+                            MotionEngine.triggerBoundaryBounce(h.card, View.FOCUS_RIGHT);
+                            if (navSounds != null) navSounds.playLimit();
+                            return true;
+                        }
+                        int lastRowStart = ((items.size() - 1) / cols) * cols;
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && adapterPos >= lastRowStart) {
+                            MotionEngine.triggerBoundaryBounce(h.card, View.FOCUS_DOWN);
+                            if (navSounds != null) navSounds.playLimit();
+                            return true;
+                        }
+                    }
+                }
                 if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
                         if (event.getRepeatCount() == 0) {
@@ -5689,16 +6413,9 @@ public class MainActivity extends Activity {
             h.sortPill.setVisibility(isSorting ? View.VISIBLE : View.GONE);
             int focusStrokeColor = isSorting ? 0xFF60A5FA : Color.WHITE;
             int focusStrokeWidth = Math.max(isSorting ? 4 : 3,
-                    Math.round(screenH * (isSorting ? 0.0055f : 0.0044f)));
+                    Math.round(screenH * (isSorting ? 0.0052f : 0.0040f)));
 
             if (LauncherPrefs.ICON_MINIMAL.equals(iconStyle)) {
-                // Pic 2 Zen Spotlight: transparent floating icon -> bright white circle on focus!
-                int zenPad = Math.round(cardH * 0.08f);
-                h.iconBadge.setPadding(zenPad, zenPad, zenPad, zenPad);
-                h.iconBadge.setClipToOutline(false);
-                h.iconBadge.setBackground(null);
-                h.iconRim.setVisibility(View.GONE);
-                h.iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 GradientDrawable bg = new GradientDrawable();
                 bg.setShape(GradientDrawable.OVAL);
                 bg.setColor(focused ? Color.WHITE : Color.TRANSPARENT);
@@ -5709,11 +6426,7 @@ public class MainActivity extends Activity {
                 if (focused && entry.specialIconRes != 0) {
                     h.iconView.setColorFilter(0xFF101624, PorterDuff.Mode.SRC_IN);
                 }
-                if (zenDock) {
-                    h.label.setAlpha(focused ? 1.0f : 0.0f);
-                } else {
-                    h.label.setAlpha(1.0f);
-                }
+                h.label.setAlpha(zenDock ? (focused ? 1.0f : 0.0f) : 1.0f);
                 h.label.setTextColor(isSorting ? 0xFF93C5FD : (focused ? Color.WHITE : 0xFFD5DDF0));
                 h.label.setTypeface(Typeface.create(focused ? "sans-serif-medium" : "sans-serif",
                         focused ? Typeface.BOLD : Typeface.NORMAL));
@@ -5727,12 +6440,7 @@ public class MainActivity extends Activity {
                     focused ? Typeface.BOLD : Typeface.NORMAL));
 
             boolean isCircle = LauncherPrefs.ICON_CIRCLE.equals(iconStyle);
-            // Prototype C seamless borderless brand cards — ZERO inner box outline or square rim!
-            h.iconBadge.setPadding(0, 0, 0, 0);
-            h.iconBadge.setClipToOutline(false);
-            h.iconBadge.setBackground(null);
-            h.iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            h.iconRim.setVisibility(View.GONE);
+            boolean isLight = AppCatalog.isLightCard(entry.gradient);
 
             if (LauncherPrefs.ICON_DARK_GLASS.equals(iconStyle)) {
                 int top = blendColor(0xE8131B2A, entry.gradient[0], focused ? 0.28f : 0.20f);
@@ -5743,6 +6451,7 @@ public class MainActivity extends Activity {
                         focused ? focusStrokeColor : 0x36FFFFFF);
                 h.card.setBackground(bg);
                 h.card.setElevation(focused ? 20f : 4f);
+                h.insideLabel.setTextColor(Color.WHITE);
                 return;
             }
 
@@ -5756,14 +6465,17 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            // Default: Seamless Prototype C Full-Bleed Brand Cards!
+            // Default: Unified Brand Cards (subtle resting border; 2px crisp white focus ring + ~15% radial bloom via RadialBloomOverlay!)
             GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, entry.gradient);
             bg.setCornerRadius(screenH * 0.018f);
-            if (focused) {
-                bg.setStroke(focusStrokeWidth, focusStrokeColor);
-            }
+            bg.setStroke(1, isSorting ? 0xFF60A5FA : (isLight ? 0x26000000 : 0x24FFFFFF));
             h.card.setBackground(bg);
-            h.card.setElevation(focused ? 18f : 2f);
+            applyFocusHalo(h.card, focused);
+            if (isLight) {
+                h.insideLabel.setTextColor(entry.horizontalBrand ? 0xFF1A1E26 : 0xFF4B5563);
+            } else {
+                h.insideLabel.setTextColor(entry.horizontalBrand ? Color.WHITE : 0xFFF2F6FC);
+            }
         }
 
         @Override
@@ -5773,19 +6485,22 @@ public class MainActivity extends Activity {
 
         final class VH extends RecyclerView.ViewHolder {
             final FrameLayout card;
-            final FrameLayout iconBadge;
+            final LinearLayout brandContent;
             final ImageView iconView;
-            final View iconRim;
+            final TextView insideLabel;
+            final RadialBloomOverlay bloom;
             final TextView sortPill;
             final TextView label;
 
-            VH(View itemView, FrameLayout card, FrameLayout iconBadge,
-               ImageView iconView, View iconRim, TextView sortPill, TextView label) {
+            VH(View itemView, FrameLayout card, LinearLayout brandContent,
+               ImageView iconView, TextView insideLabel, RadialBloomOverlay bloom,
+               TextView sortPill, TextView label) {
                 super(itemView);
                 this.card = card;
-                this.iconBadge = iconBadge;
+                this.brandContent = brandContent;
                 this.iconView = iconView;
-                this.iconRim = iconRim;
+                this.insideLabel = insideLabel;
+                this.bloom = bloom;
                 this.sortPill = sortPill;
                 this.label = label;
             }
@@ -5839,15 +6554,14 @@ public class MainActivity extends Activity {
             });
             item.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
 
-            ImageView posterView = new ImageView(parent.getContext());
-            posterView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            SmartPosterView posterView = new SmartPosterView(parent.getContext());
             card.addView(posterView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View bottomScrim = new View(parent.getContext());
             bottomScrim.setBackground(new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x18000000, 0x35000000, 0xCC070B14}));
+                    new int[]{0x14000000, 0x38000000, 0xE2070B14}));
             card.addView(bottomScrim, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -5910,7 +6624,17 @@ public class MainActivity extends Activity {
 
             card.addView(barWrap, bwLp);
 
-            View focusRing = new View(parent.getContext());
+            // Resting subtle 1px translucent border + Pattern 3 RadialBloomOverlay (2px white ring + ~15% radial bloom!)
+            View restingBorder = new View(parent.getContext());
+            GradientDrawable rb = new GradientDrawable();
+            rb.setColor(Color.TRANSPARENT);
+            rb.setCornerRadius(radius);
+            rb.setStroke(1, 0x26FFFFFF);
+            restingBorder.setBackground(rb);
+            card.addView(restingBorder, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            RadialBloomOverlay focusRing = new RadialBloomOverlay(parent.getContext(), radius, false);
             card.addView(focusRing, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -5958,43 +6682,68 @@ public class MainActivity extends Activity {
             }
 
             h.posterView.animate().cancel();
-            h.posterView.setImageDrawable(null);
+            h.posterView.clearPoster();
             h.posterView.setVisibility(View.GONE);
             h.iconView.setVisibility(View.VISIBLE);
             Drawable appIcon = findIconForPackage(cw.packageName);
             if (appIcon != null) h.iconView.setImageDrawable(appIcon);
             else h.iconView.setImageResource(R.drawable.ic_play);
 
-            if ((cw.posterUrl != null && !cw.posterUrl.isEmpty())
+            String cwImdb = VoiceMovieSearchDialog.extractImdbId(cw.mediaId, cw.deepLinkUri);
+            boolean cwUrlIsPortrait = cw.posterUrl != null && cw.posterUrl.contains("/poster/");
+            String cwMetahubBg = !cwImdb.isEmpty()
+                    ? ("https://images.metahub.space/background/medium/" + cwImdb + "/img") : null;
+            String cwPrimary = (!cwUrlIsPortrait && cw.posterUrl != null && !cw.posterUrl.isEmpty())
+                    ? cw.posterUrl : cwMetahubBg;
+            String cwFallback = (!cwUrlIsPortrait) ? cwMetahubBg : cw.posterUrl;
+            if ((cwPrimary != null && !cwPrimary.isEmpty())
+                    || (cwFallback != null && !cwFallback.isEmpty())
                     || (cw.thumbPath != null && !cw.thumbPath.isEmpty())) {
                 final String tag = cw.id;
                 h.posterView.setTag(tag);
-                // Always prefer Full-HD remote backdrop over small local MediaSession thumbnail!
-                ImageLoader.loadPreferUrlThenFile(cw.posterUrl, null, cw.thumbPath, 720, 405, bmp -> {
+                // Prefer true 16:9 backdrop, with SmartPosterView ambient portrait framing if only portrait exists!
+                ImageLoader.loadWithTripleFallback(cwPrimary, cwFallback, cw.posterUrl, cw.thumbPath, 440, 248, bmp -> {
                     if (bmp != null && tag.equals(h.posterView.getTag())) {
-                        h.posterView.setImageBitmap(bmp);
+                        h.posterView.setPosterBitmap(bmp);
                         h.posterView.setVisibility(View.VISIBLE);
                         h.iconView.setVisibility(View.GONE);
+                        if (h.itemView.hasFocus()) applyPosterAmbientFromBitmap(bmp);
                     }
                 });
             }
 
-            styleFocusRing(h.focusRing, h.itemView.hasFocus());
+            if (h.focusRing instanceof RadialBloomOverlay) {
+                ((RadialBloomOverlay) h.focusRing).setFocusedImmediate(h.itemView.hasFocus());
+            }
+            applyFocusHalo(h.card, h.itemView.hasFocus());
+            h.itemView.setSoundEffectsEnabled(false);
             h.itemView.setOnFocusChangeListener((v, hasFocus) -> {
-                styleFocusRing(h.focusRing, hasFocus);
+                if (h.focusRing instanceof RadialBloomOverlay) {
+                    ((RadialBloomOverlay) h.focusRing).setFocusedAnimated(hasFocus, tvosEase);
+                }
+                applyFocusHalo(h.card, hasFocus);
                 h.label.setTextColor(hasFocus ? Color.WHITE : 0xFFD5DDF0);
                 h.label.setTypeface(Typeface.create(hasFocus ? "sans-serif-medium" : "sans-serif",
                         hasFocus ? Typeface.BOLD : Typeface.NORMAL));
-                animateFocusScale(h.card, hasFocus, 1.07f);
-                v.setZ(hasFocus ? 16f : 0f);
+                animateFocusScale(h.card, hasFocus, MotionEngine.TILE_FOCUS_SCALE);
+                v.setZ(hasFocus ? 18f : 0f);
                 if (hasFocus) {
-                    ambientGlow.animateToColor(grad[0]);
+                    int dom = h.posterView.getDominantColor();
+                    if (LauncherPrefs.BG_POSTER_AMBIENT.equals(LauncherPrefs.getBackdrop(MainActivity.this)) && dom != 0) {
+                        applyPosterAmbientColor(dom);
+                    } else {
+                        ambientGlow.animateToColor(grad[0]);
+                    }
                     int adapterPos = h.getBindingAdapterPosition();
                     if (adapterPos != RecyclerView.NO_POSITION && hostRv != null) {
                         hostRv.smoothScrollToPosition(adapterPos);
                     }
                     if (scrollSection != null) smoothScrollSection(scrollSection);
                 }
+            });
+            h.itemView.setOnHoverListener((v, ev) -> {
+                if (ev.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+                return false;
             });
             h.itemView.setOnClickListener(v -> {
                 if (tileLongPressHandled) {
@@ -6031,7 +6780,7 @@ public class MainActivity extends Activity {
             GradientDrawable d = new GradientDrawable();
             d.setColor(Color.TRANSPARENT);
             d.setCornerRadius(screenH * 0.017f);
-            if (focused) d.setStroke(Math.max(3, Math.round(screenH * 0.0044f)), Color.WHITE);
+            if (focused) d.setStroke(Math.max(4, Math.round(screenH * 0.0044f)), 0xF8FFFFFF);
             else d.setStroke(Math.max(1, Math.round(screenH * 0.0014f)), 0x26FFFFFF);
             ring.setBackground(d);
         }
@@ -6043,7 +6792,7 @@ public class MainActivity extends Activity {
 
         final class VH extends RecyclerView.ViewHolder {
             final FrameLayout card;
-            final ImageView posterView;
+            final SmartPosterView posterView;
             final ImageView iconView;
             final TextView appChip;
             final TextView statusBadge;
@@ -6052,7 +6801,7 @@ public class MainActivity extends Activity {
             final View focusRing;
             final TextView label;
 
-            VH(View itemView, FrameLayout card, ImageView posterView, ImageView iconView,
+            VH(View itemView, FrameLayout card, SmartPosterView posterView, ImageView iconView,
                TextView appChip, TextView statusBadge, View progressBarWrap, View progressFill,
                View focusRing, TextView label) {
                 super(itemView);
@@ -6118,8 +6867,7 @@ public class MainActivity extends Activity {
             });
             item.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
 
-            ImageView poster = new ImageView(parent.getContext());
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            SmartPosterView poster = new SmartPosterView(parent.getContext());
             card.addView(poster, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -6143,7 +6891,17 @@ public class MainActivity extends Activity {
             bLp.setMargins(Math.round(cardW * 0.045f), 0, Math.round(cardW * 0.045f), Math.round(cardH * 0.06f));
             card.addView(badge, bLp);
 
-            View focusRing = new View(parent.getContext());
+            // Resting subtle 1px translucent border + Pattern 3 RadialBloomOverlay (2px white ring + ~15% radial bloom!)
+            View restingBorder = new View(parent.getContext());
+            GradientDrawable rb = new GradientDrawable();
+            rb.setColor(Color.TRANSPARENT);
+            rb.setCornerRadius(radius);
+            rb.setStroke(1, 0x26FFFFFF);
+            restingBorder.setBackground(rb);
+            card.addView(restingBorder, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            RadialBloomOverlay focusRing = new RadialBloomOverlay(parent.getContext(), radius, false);
             card.addView(focusRing, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -6178,33 +6936,58 @@ public class MainActivity extends Activity {
 
             h.poster.animate().cancel();
             h.poster.setAlpha(1f);
-            h.poster.setImageDrawable(null);
+            h.poster.clearPoster();
             final String tag = hl.id + "_" + pos;
             h.poster.setTag(tag);
-            ImageLoader.loadPreferUrlThenFile(hl.backgroundUrl, hl.posterUrl, hl.thumbPath, 680, 382, bmp -> {
+            String hlImdb = VoiceMovieSearchDialog.extractImdbId(hl.id, hl.stremioUri);
+            boolean hlBgIsPoster = hl.backgroundUrl == null || hl.backgroundUrl.isEmpty()
+                    || hl.backgroundUrl.contains("/poster/")
+                    || (hl.posterUrl != null && hl.backgroundUrl.equals(ImageLoader.upgradeImageUrl(hl.posterUrl, true)));
+            String hlMetahubBg = !hlImdb.isEmpty()
+                    ? ("https://images.metahub.space/background/medium/" + hlImdb + "/img") : null;
+            String hlPrimary = hlBgIsPoster ? hlMetahubBg : hl.backgroundUrl;
+            String hlSecond = hlBgIsPoster ? hl.backgroundUrl : hlMetahubBg;
+            ImageLoader.loadWithTripleFallback(hlPrimary, hlSecond, hl.posterUrl, hl.thumbPath, 560, 315, bmp -> {
                 if (bmp != null && tag.equals(h.poster.getTag())) {
                     h.poster.setAlpha(0f);
-                    h.poster.setImageBitmap(bmp);
+                    h.poster.setPosterBitmap(bmp);
                     h.poster.animate().alpha(1f).setDuration(220).start();
+                    if (h.itemView.hasFocus()) applyPosterAmbientFromBitmap(bmp);
                 }
             });
 
-            styleFocusRing(h.focusRing, h.itemView.hasFocus());
+            if (h.focusRing instanceof RadialBloomOverlay) {
+                ((RadialBloomOverlay) h.focusRing).setFocusedImmediate(h.itemView.hasFocus());
+            }
+            applyFocusHalo(h.card, h.itemView.hasFocus());
+            h.itemView.setSoundEffectsEnabled(false);
             h.itemView.setOnFocusChangeListener((v, hasFocus) -> {
-                styleFocusRing(h.focusRing, hasFocus);
+                if (h.focusRing instanceof RadialBloomOverlay) {
+                    ((RadialBloomOverlay) h.focusRing).setFocusedAnimated(hasFocus, tvosEase);
+                }
+                applyFocusHalo(h.card, hasFocus);
                 h.label.setTextColor(hasFocus ? Color.WHITE : 0xFFD5DDF0);
                 h.label.setTypeface(Typeface.create(hasFocus ? "sans-serif-medium" : "sans-serif",
                         hasFocus ? Typeface.BOLD : Typeface.NORMAL));
-                animateFocusScale(h.card, hasFocus, 1.07f);
-                v.setZ(hasFocus ? 16f : 0f);
+                animateFocusScale(h.card, hasFocus, MotionEngine.TILE_FOCUS_SCALE);
+                v.setZ(hasFocus ? 18f : 0f);
                 if (hasFocus) {
-                    ambientGlow.animateToColor(grad[0]);
+                    int dom = h.poster.getDominantColor();
+                    if (LauncherPrefs.BG_POSTER_AMBIENT.equals(LauncherPrefs.getBackdrop(MainActivity.this)) && dom != 0) {
+                        applyPosterAmbientColor(dom);
+                    } else {
+                        ambientGlow.animateToColor(grad[0]);
+                    }
                     int adapterPos = h.getBindingAdapterPosition();
                     if (adapterPos != RecyclerView.NO_POSITION && hostRv != null) {
                         hostRv.smoothScrollToPosition(adapterPos);
                     }
                     if (scrollSection != null) smoothScrollSection(scrollSection);
                 }
+            });
+            h.itemView.setOnHoverListener((v, ev) -> {
+                if (ev.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+                return false;
             });
             h.itemView.setOnClickListener(v -> {
                 if (tileLongPressHandled) {
@@ -6241,7 +7024,7 @@ public class MainActivity extends Activity {
             GradientDrawable d = new GradientDrawable();
             d.setColor(Color.TRANSPARENT);
             d.setCornerRadius(screenH * 0.017f);
-            if (focused) d.setStroke(Math.max(3, Math.round(screenH * 0.0044f)), Color.WHITE);
+            if (focused) d.setStroke(Math.max(4, Math.round(screenH * 0.0044f)), 0xF8FFFFFF);
             else d.setStroke(Math.max(1, Math.round(screenH * 0.0014f)), 0x26FFFFFF);
             ring.setBackground(d);
         }
@@ -6253,12 +7036,12 @@ public class MainActivity extends Activity {
 
         final class VH extends RecyclerView.ViewHolder {
             final FrameLayout card;
-            final ImageView poster;
+            final SmartPosterView poster;
             final TextView badge;
             final View focusRing;
             final TextView label;
 
-            VH(View itemView, FrameLayout card, ImageView poster, TextView badge, View focusRing, TextView label) {
+            VH(View itemView, FrameLayout card, SmartPosterView poster, TextView badge, View focusRing, TextView label) {
                 super(itemView);
                 this.card = card;
                 this.poster = poster;
@@ -6316,15 +7099,14 @@ public class MainActivity extends Activity {
             });
             item.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
 
-            ImageView poster = new ImageView(parent.getContext());
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            SmartPosterView poster = new SmartPosterView(parent.getContext());
             card.addView(poster, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View scrim = new View(parent.getContext());
             scrim.setBackground(new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x14000000, 0x24000000, 0xCC070B14}));
+                    new int[]{0x14000000, 0x2E000000, 0xE2070B14}));
             card.addView(scrim, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -6358,7 +7140,17 @@ public class MainActivity extends Activity {
             mLp.setMargins(Math.round(cardW * 0.045f), 0, Math.round(cardW * 0.045f), Math.round(cardH * 0.06f));
             card.addView(meta, mLp);
 
-            View focusRing = new View(parent.getContext());
+            // Resting subtle 1px translucent border + Pattern 3 RadialBloomOverlay (2px white ring + ~15% radial bloom!)
+            View restingBorder = new View(parent.getContext());
+            GradientDrawable rb = new GradientDrawable();
+            rb.setColor(Color.TRANSPARENT);
+            rb.setCornerRadius(radius);
+            rb.setStroke(1, 0x26FFFFFF);
+            restingBorder.setBackground(rb);
+            card.addView(restingBorder, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            RadialBloomOverlay focusRing = new RadialBloomOverlay(parent.getContext(), radius, false);
             card.addView(focusRing, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -6394,33 +7186,56 @@ public class MainActivity extends Activity {
 
             h.poster.animate().cancel();
             h.poster.setAlpha(1f);
-            h.poster.setImageDrawable(null);
+            h.poster.clearPoster();
             final String tag = "wl_" + wl.id;
             h.poster.setTag(tag);
-            ImageLoader.loadPreferUrlThenFile(wl.backgroundUrl, wl.posterUrl, null, 720, 405, bmp -> {
+            String wlMetahubBg = (wl.id != null && wl.id.startsWith("tt"))
+                    ? ("https://images.metahub.space/background/medium/" + wl.id + "/img") : null;
+            String wlMetahubPoster = (wl.id != null && wl.id.startsWith("tt"))
+                    ? ("https://images.metahub.space/poster/medium/" + wl.id + "/img") : null;
+            String wlPrimary = (wl.backgroundUrl != null && !wl.backgroundUrl.isEmpty()
+                    && !wl.backgroundUrl.contains("/poster/")) ? wl.backgroundUrl : wlMetahubBg;
+            ImageLoader.loadWithTripleFallback(wlPrimary, wl.posterUrl, wlMetahubPoster, null, 440, 248, bmp -> {
                 if (bmp != null && tag.equals(h.poster.getTag())) {
                     h.poster.setAlpha(0f);
-                    h.poster.setImageBitmap(bmp);
+                    h.poster.setPosterBitmap(bmp);
                     h.poster.animate().alpha(1f).setDuration(220).start();
+                    if (h.itemView.hasFocus()) applyPosterAmbientFromBitmap(bmp);
                 }
             });
 
-            styleFocusRing(h.focusRing, h.itemView.hasFocus());
+            if (h.focusRing instanceof RadialBloomOverlay) {
+                ((RadialBloomOverlay) h.focusRing).setFocusedImmediate(h.itemView.hasFocus());
+            }
+            applyFocusHalo(h.card, h.itemView.hasFocus());
+            h.itemView.setSoundEffectsEnabled(false);
             h.itemView.setOnFocusChangeListener((v, hasFocus) -> {
-                styleFocusRing(h.focusRing, hasFocus);
+                if (h.focusRing instanceof RadialBloomOverlay) {
+                    ((RadialBloomOverlay) h.focusRing).setFocusedAnimated(hasFocus, tvosEase);
+                }
+                applyFocusHalo(h.card, hasFocus);
                 h.label.setTextColor(hasFocus ? Color.WHITE : 0xFFD5DDF0);
                 h.label.setTypeface(Typeface.create(hasFocus ? "sans-serif-medium" : "sans-serif",
                         hasFocus ? Typeface.BOLD : Typeface.NORMAL));
-                animateFocusScale(h.card, hasFocus, 1.07f);
-                v.setZ(hasFocus ? 16f : 0f);
+                animateFocusScale(h.card, hasFocus, MotionEngine.TILE_FOCUS_SCALE);
+                v.setZ(hasFocus ? 18f : 0f);
                 if (hasFocus) {
-                    ambientGlow.animateToColor(grad[0]);
+                    int dom = h.poster.getDominantColor();
+                    if (LauncherPrefs.BG_POSTER_AMBIENT.equals(LauncherPrefs.getBackdrop(MainActivity.this)) && dom != 0) {
+                        applyPosterAmbientColor(dom);
+                    } else {
+                        ambientGlow.animateToColor(grad[0]);
+                    }
                     int adapterPos = h.getBindingAdapterPosition();
                     if (adapterPos != RecyclerView.NO_POSITION && hostRv != null) {
                         hostRv.smoothScrollToPosition(adapterPos);
                     }
                     if (scrollSection != null) smoothScrollSection(scrollSection);
                 }
+            });
+            h.itemView.setOnHoverListener((v, ev) -> {
+                if (ev.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+                return false;
             });
             h.itemView.setOnClickListener(v -> {
                 if (tileLongPressHandled) {
@@ -6457,7 +7272,7 @@ public class MainActivity extends Activity {
             GradientDrawable d = new GradientDrawable();
             d.setColor(Color.TRANSPARENT);
             d.setCornerRadius(screenH * 0.017f);
-            if (focused) d.setStroke(Math.max(3, Math.round(screenH * 0.0044f)), Color.WHITE);
+            if (focused) d.setStroke(Math.max(4, Math.round(screenH * 0.0044f)), 0xF8FFFFFF);
             else d.setStroke(Math.max(1, Math.round(screenH * 0.0014f)), 0x26FFFFFF);
             ring.setBackground(d);
         }
@@ -6469,12 +7284,12 @@ public class MainActivity extends Activity {
 
         final class VH extends RecyclerView.ViewHolder {
             final FrameLayout card;
-            final ImageView poster;
+            final SmartPosterView poster;
             final TextView meta;
             final View focusRing;
             final TextView label;
 
-            VH(View itemView, FrameLayout card, ImageView poster, TextView meta, View focusRing, TextView label) {
+            VH(View itemView, FrameLayout card, SmartPosterView poster, TextView meta, View focusRing, TextView label) {
                 super(itemView);
                 this.card = card;
                 this.poster = poster;
@@ -6532,15 +7347,27 @@ public class MainActivity extends Activity {
             });
             item.addView(card, new LinearLayout.LayoutParams(cardW, cardH));
 
-            ImageView poster = new ImageView(parent.getContext());
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            SmartPosterView poster = new SmartPosterView(parent.getContext());
             card.addView(poster, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            // Styled fallback title watermark shown only if remote artwork is unavailable (never a blank colored box!)
+            TextView fallbackTitle = new TextView(parent.getContext());
+            fallbackTitle.setTextColor(0xD8FFFFFF);
+            fallbackTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            fallbackTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0195f);
+            fallbackTitle.setGravity(Gravity.CENTER);
+            fallbackTitle.setMaxLines(2);
+            fallbackTitle.setEllipsize(TextUtils.TruncateAt.END);
+            int ftPad = Math.round(cardW * 0.09f);
+            fallbackTitle.setPadding(ftPad, 0, ftPad, 0);
+            card.addView(fallbackTitle, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             View scrim = new View(parent.getContext());
             scrim.setBackground(new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x14000000, 0x24000000, 0xCC070B14}));
+                    new int[]{0x14000000, 0x34000000, 0xE4070B14}));
             card.addView(scrim, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -6563,7 +7390,7 @@ public class MainActivity extends Activity {
             card.addView(chip, cLp);
 
             TextView meta = new TextView(parent.getContext());
-            meta.setTextColor(0xFFDCE7FB);
+            meta.setTextColor(0xFFE6EEFF);
             meta.setTextSize(TypedValue.COMPLEX_UNIT_PX, screenH * 0.0135f);
             meta.setSingleLine(true);
             meta.setEllipsize(TextUtils.TruncateAt.END);
@@ -6573,7 +7400,17 @@ public class MainActivity extends Activity {
             mLp.setMargins(Math.round(cardW * 0.045f), 0, Math.round(cardW * 0.045f), Math.round(cardH * 0.06f));
             card.addView(meta, mLp);
 
-            View focusRing = new View(parent.getContext());
+            // Resting subtle 1px translucent border + Pattern 3 RadialBloomOverlay (2px white ring + ~15% radial bloom!)
+            View restingBorder = new View(parent.getContext());
+            GradientDrawable rb = new GradientDrawable();
+            rb.setColor(Color.TRANSPARENT);
+            rb.setCornerRadius(radius);
+            rb.setStroke(1, 0x26FFFFFF);
+            restingBorder.setBackground(rb);
+            card.addView(restingBorder, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            RadialBloomOverlay focusRing = new RadialBloomOverlay(parent.getContext(), radius, false);
             card.addView(focusRing, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -6586,7 +7423,7 @@ public class MainActivity extends Activity {
             lLp.topMargin = Math.round(screenH * 0.008f);
             item.addView(label, lLp);
 
-            return new VH(item, card, poster, chip, meta, focusRing, label);
+            return new VH(item, card, poster, fallbackTitle, chip, meta, focusRing, label);
         }
 
         @Override
@@ -6606,38 +7443,65 @@ public class MainActivity extends Activity {
 
             h.chip.setText(sl.sourceName != null && !sl.sourceName.isEmpty() ? sl.sourceName : "Synced");
             h.label.setText(sl.title);
+            h.fallbackTitle.setText(sl.title);
+            h.fallbackTitle.setVisibility(View.VISIBLE);
             h.meta.setText(sl.metaLine != null && !sl.metaLine.isEmpty()
                     ? sl.metaLine : ("series".equalsIgnoreCase(sl.type) ? "TV Series" : "Movie"));
 
             h.poster.animate().cancel();
             h.poster.setAlpha(1f);
-            h.poster.setImageDrawable(null);
+            h.poster.clearPoster();
             final String tag = "sl_" + sl.id;
             h.poster.setTag(tag);
-            ImageLoader.loadPreferUrlThenFile(sl.backgroundUrl, sl.posterUrl, null, 720, 405, bmp -> {
+            String slMetahubBg = (sl.id != null && sl.id.startsWith("tt"))
+                    ? ("https://images.metahub.space/background/medium/" + sl.id + "/img") : null;
+            String metahubFallback = (sl.id != null && sl.id.startsWith("tt"))
+                    ? ("https://images.metahub.space/poster/medium/" + sl.id + "/img") : null;
+            String slPrimary = (sl.backgroundUrl != null && !sl.backgroundUrl.isEmpty()
+                    && !sl.backgroundUrl.contains("/poster/")) ? sl.backgroundUrl : slMetahubBg;
+            String slSecond = (sl.posterUrl != null && !sl.posterUrl.isEmpty()) ? sl.posterUrl : sl.backgroundUrl;
+            ImageLoader.loadWithTripleFallback(slPrimary, slSecond, metahubFallback, null, 440, 248, bmp -> {
                 if (bmp != null && tag.equals(h.poster.getTag())) {
+                    h.fallbackTitle.setVisibility(View.GONE);
                     h.poster.setAlpha(0f);
-                    h.poster.setImageBitmap(bmp);
+                    h.poster.setPosterBitmap(bmp);
                     h.poster.animate().alpha(1f).setDuration(220).start();
+                    if (h.itemView.hasFocus()) applyPosterAmbientFromBitmap(bmp);
                 }
             });
 
-            styleFocusRing(h.focusRing, h.itemView.hasFocus());
+            if (h.focusRing instanceof RadialBloomOverlay) {
+                ((RadialBloomOverlay) h.focusRing).setFocusedImmediate(h.itemView.hasFocus());
+            }
+            applyFocusHalo(h.card, h.itemView.hasFocus());
+            h.itemView.setSoundEffectsEnabled(false);
             h.itemView.setOnFocusChangeListener((v, hasFocus) -> {
-                styleFocusRing(h.focusRing, hasFocus);
+                if (h.focusRing instanceof RadialBloomOverlay) {
+                    ((RadialBloomOverlay) h.focusRing).setFocusedAnimated(hasFocus, tvosEase);
+                }
+                applyFocusHalo(h.card, hasFocus);
                 h.label.setTextColor(hasFocus ? Color.WHITE : 0xFFD5DDF0);
                 h.label.setTypeface(Typeface.create(hasFocus ? "sans-serif-medium" : "sans-serif",
                         hasFocus ? Typeface.BOLD : Typeface.NORMAL));
-                animateFocusScale(h.card, hasFocus, 1.07f);
-                v.setZ(hasFocus ? 16f : 0f);
+                animateFocusScale(h.card, hasFocus, MotionEngine.TILE_FOCUS_SCALE);
+                v.setZ(hasFocus ? 18f : 0f);
                 if (hasFocus) {
-                    ambientGlow.animateToColor(grad[0]);
+                    int dom = h.poster.getDominantColor();
+                    if (LauncherPrefs.BG_POSTER_AMBIENT.equals(LauncherPrefs.getBackdrop(MainActivity.this)) && dom != 0) {
+                        applyPosterAmbientColor(dom);
+                    } else {
+                        ambientGlow.animateToColor(grad[0]);
+                    }
                     int adapterPos = h.getBindingAdapterPosition();
                     if (adapterPos != RecyclerView.NO_POSITION && hostRv != null) {
                         hostRv.smoothScrollToPosition(adapterPos);
                     }
                     if (scrollSection != null) smoothScrollSection(scrollSection);
                 }
+            });
+            h.itemView.setOnHoverListener((v, ev) -> {
+                if (ev.getAction() == android.view.MotionEvent.ACTION_HOVER_ENTER) v.requestFocus();
+                return false;
             });
             h.itemView.setOnClickListener(v -> {
                 if (tileLongPressHandled) {
@@ -6674,7 +7538,7 @@ public class MainActivity extends Activity {
             GradientDrawable d = new GradientDrawable();
             d.setColor(Color.TRANSPARENT);
             d.setCornerRadius(screenH * 0.017f);
-            if (focused) d.setStroke(Math.max(3, Math.round(screenH * 0.0044f)), Color.WHITE);
+            if (focused) d.setStroke(Math.max(4, Math.round(screenH * 0.0044f)), 0xF8FFFFFF);
             else d.setStroke(Math.max(1, Math.round(screenH * 0.0014f)), 0x26FFFFFF);
             ring.setBackground(d);
         }
@@ -6686,17 +7550,19 @@ public class MainActivity extends Activity {
 
         final class VH extends RecyclerView.ViewHolder {
             final FrameLayout card;
-            final ImageView poster;
+            final SmartPosterView poster;
+            final TextView fallbackTitle;
             final TextView chip;
             final TextView meta;
             final View focusRing;
             final TextView label;
 
-            VH(View itemView, FrameLayout card, ImageView poster, TextView chip,
+            VH(View itemView, FrameLayout card, SmartPosterView poster, TextView fallbackTitle, TextView chip,
                TextView meta, View focusRing, TextView label) {
                 super(itemView);
                 this.card = card;
                 this.poster = poster;
+                this.fallbackTitle = fallbackTitle;
                 this.chip = chip;
                 this.meta = meta;
                 this.focusRing = focusRing;

@@ -7,7 +7,7 @@ TARGET=""
 PROFILE_OVERRIDE=""
 DRY_RUN=0
 SKIP_DEBLOAT=0
-SKIP_BACKUP=0
+INCLUDE_BACKUP=0
 AUTO_YES=0
 
 usage() {
@@ -17,7 +17,7 @@ Usage: ./configure_tv.sh [options]
   -p, --profile <id>         Force a specific profile from profiles/<id>.conf
   -n, --dry-run              Detect hardware & preview actions without changing TV
       --skip-debloat         Skip disabling bloatware packages
-      --skip-backup          Install MN TV only (skip CleanFrame backup launcher)
+      --include-backup       Also install optional CleanFrame backup launcher
   -y, --yes                  Skip interactive confirmation prompt
   -h, --help                 Show this help
 EOF
@@ -29,7 +29,8 @@ while [[ $# -gt 0 ]]; do
     -p|--profile) PROFILE_OVERRIDE="$2"; shift 2 ;;
     -n|--dry-run) DRY_RUN=1; shift ;;
     --skip-debloat) SKIP_DEBLOAT=1; shift ;;
-    --skip-backup) SKIP_BACKUP=1; shift ;;
+    --include-backup) INCLUDE_BACKUP=1; shift ;;
+    --skip-backup) INCLUDE_BACKUP=0; shift ;;
     -y|--yes) AUTO_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1"; usage; exit 1 ;;
@@ -252,7 +253,7 @@ else
   echo "Note: MN TV APK not built yet. Run ./scripts/build_all.sh first."
 fi
 
-if [[ "$SKIP_BACKUP" -eq 0 && -f "$CF_APK" ]]; then
+if [[ "$INCLUDE_BACKUP" -eq 1 && -f "$CF_APK" ]]; then
   adb_s install -r "$CF_APK"
   adb_s shell cmd package compile -m speed -f com.cleanframe.tv || true
   adb_s shell dumpsys deviceidle whitelist +com.cleanframe.tv || true

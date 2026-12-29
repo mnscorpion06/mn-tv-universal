@@ -81,7 +81,7 @@ final class WatchLaterStore {
         if (h == null || h.title == null || h.title.trim().isEmpty() || "fallback".equals(h.type)) {
             return false;
         }
-        String key = (h.id != null && !h.id.isEmpty()) ? h.id : h.title.trim().toLowerCase();
+        String key = (h.id != null && !h.id.isEmpty()) ? h.id : h.title.trim().toLowerCase(java.util.Locale.ROOT);
         List<Item> list = readLocal(ctx);
         List<Item> next = new ArrayList<>();
         boolean existed = false;
@@ -165,7 +165,7 @@ final class WatchLaterStore {
                 String title = o.optString("title", "");
                 if (title.isEmpty()) continue;
                 out.add(new Item(
-                        o.optString("id", title.toLowerCase()),
+                        o.optString("id", title.toLowerCase(java.util.Locale.ROOT)),
                         o.optString("type", "movie"),
                         title,
                         o.optString("metaLine", ""),

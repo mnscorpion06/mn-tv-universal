@@ -57,25 +57,42 @@ final class AppCatalog {
             {0xFFD18E0E, 0xFF7D4E04},
     };
 
-    // Official Prototype C true-to-brand full-bleed card gradients
+    // Official Prototype C true-to-brand full-bleed card gradients (matching user reference image!)
     private static final Map<String, int[]> BRAND_GRADIENTS = new HashMap<>();
+    private static final Set<String> HORIZONTAL_BRAND_PKGS = new HashSet<>(Arrays.asList(
+            "com.nuvio.tv",
+            "com.google.android.youtube.tv",
+            "com.google.android.youtube",
+            "org.videolan.vlc"
+    ));
+    private static final Map<String, Integer> CUSTOM_BRAND_ICONS = new HashMap<>();
     static {
-        // SmartTube & YouTube -> Official Prototype C Vivid Red
-        BRAND_GRADIENTS.put("org.smarttube.stable", new int[]{0xFFC81E24, 0xFFA4141A});
-        BRAND_GRADIENTS.put("org.smarttube.beta", new int[]{0xFFC81E24, 0xFFA4141A});
-        BRAND_GRADIENTS.put("com.google.android.youtube.tv", new int[]{0xFFE0181C, 0xFFB81014});
+        // Exact crisp vector icons for core TV brand cards
+        CUSTOM_BRAND_ICONS.put("com.google.android.youtube.tv", R.drawable.ic_brand_youtube);
+        CUSTOM_BRAND_ICONS.put("com.google.android.youtube", R.drawable.ic_brand_youtube);
+        CUSTOM_BRAND_ICONS.put("org.smarttube.stable", R.drawable.ic_brand_smarttube);
+        CUSTOM_BRAND_ICONS.put("org.smarttube.beta", R.drawable.ic_brand_smarttube);
+        CUSTOM_BRAND_ICONS.put("com.rockchips.mediacenter", R.drawable.ic_brand_mediacenter);
+        CUSTOM_BRAND_ICONS.put("com.rockchips.dlna", R.drawable.ic_brand_dlna);
+        CUSTOM_BRAND_ICONS.put("com.android.vending", R.drawable.ic_brand_playstore);
+
+        // SmartTube -> Vivid Crimson; YouTube -> Pure White Card with Red Play + Dark Wordmark!
+        BRAND_GRADIENTS.put("org.smarttube.stable", new int[]{0xFFC22224, 0xFFA6181B});
+        BRAND_GRADIENTS.put("org.smarttube.beta", new int[]{0xFFC22224, 0xFFA6181B});
+        BRAND_GRADIENTS.put("com.google.android.youtube.tv", new int[]{0xFFFFFFFF, 0xFFFFFFFF});
+        BRAND_GRADIENTS.put("com.google.android.youtube", new int[]{0xFFFFFFFF, 0xFFFFFFFF});
 
         // Stremio -> Official Royal Indigo / Purple
         BRAND_GRADIENTS.put("com.stremio.one", new int[]{0xFF6B4AE6, 0xFF43289E});
 
-        // Nuvio TV -> Sleek Prototype C Rich Indigo-Violet (stands out cleanly on dark navy!)
-        BRAND_GRADIENTS.put("com.nuvio.tv", new int[]{0xFF393E96, 0xFF282B6B});
+        // Nuvio TV -> Deep Navy-Indigo matching reference card ([▷ Nuvio])
+        BRAND_GRADIENTS.put("com.nuvio.tv", new int[]{0xFF23224A, 0xFF1A193A});
 
         // Plex -> Official Warm Plex Gold / Amber
         BRAND_GRADIENTS.put("com.plexapp.android", new int[]{0xFFE09D12, 0xFFB37608});
 
-        // VLC -> Official Prototype C Bright Cone Orange
-        BRAND_GRADIENTS.put("org.videolan.vlc", new int[]{0xFFF57C14, 0xFFD96008});
+        // VLC -> Vivid Cone Orange ([cone VLC])
+        BRAND_GRADIENTS.put("org.videolan.vlc", new int[]{0xFFFF8212, 0xFFE86900});
 
         // Kodi -> Official Kodi Cyan-Blue
         BRAND_GRADIENTS.put("org.xbmc.kodi", new int[]{0xFF19A5DF, 0xFF0E74AE});
@@ -83,22 +100,25 @@ final class AppCatalog {
         // Aurora Store -> Official Aurora Cobalt Blue
         BRAND_GRADIENTS.put("com.aurora.store", new int[]{0xFF2C80EB, 0xFF1A58B5});
 
-        // F-Droid -> Official Prototype C Vivid Emerald Green
+        // F-Droid -> Vivid Emerald Green
         BRAND_GRADIENTS.put("org.fdroid.fdroid", new int[]{0xFF2EA45D, 0xFF218248});
 
-        // Chrome & Play Store -> Pure seamless solid white Prototype C Brand Cards!
+        // Chrome & Play Store -> Pure seamless solid white Brand Cards!
         BRAND_GRADIENTS.put("com.android.chrome", new int[]{0xFFFFFFFF, 0xFFFFFFFF});
         BRAND_GRADIENTS.put("com.android.vending", new int[]{0xFFFFFFFF, 0xFFFFFFFF});
 
-        // Downloader -> Official Prototype C Bright Orange
+        // Secondary tvOS Launcher -> Sleek Apple midnight-indigo glass gradient (never pitch-black!)
+        BRAND_GRADIENTS.put("com.sid.tvos", new int[]{0xFF2B3B5E, 0xFF1A243C});
+
+        // Downloader -> Bright Orange
         BRAND_GRADIENTS.put("com.esaba.downloader", new int[]{0xFFF26F18, 0xFFD4520B});
 
         // M3U IPTV -> Clean Deep Emerald-Teal
         BRAND_GRADIENTS.put("com.m3u.smartphone", new int[]{0xFF1E947A, 0xFF116B5A});
 
-        // Media Center / DLNA / WifiDisplay -> Official Prototype C Sky / Royal Blue / Teal
-        BRAND_GRADIENTS.put("com.rockchips.mediacenter", new int[]{0xFF1BA0E2, 0xFF1079BA});
-        BRAND_GRADIENTS.put("com.rockchips.dlna", new int[]{0xFF2566C8, 0xFF1A4B9E});
+        // Media Center / DLNA / WifiDisplay -> Exact reference Ocean Blue / Deep Royal Blue / Teal
+        BRAND_GRADIENTS.put("com.rockchips.mediacenter", new int[]{0xFF1E7EC4, 0xFF1667A8});
+        BRAND_GRADIENTS.put("com.rockchips.dlna", new int[]{0xFF1A4E96, 0xFF133C78});
         BRAND_GRADIENTS.put("com.rockchip.wfd", new int[]{0xFF0E94A0, 0xFF09707A});
 
         // Popular future streaming apps (automatically matched if installed later!)
@@ -166,6 +186,21 @@ final class AppCatalog {
             "com.android.tv.settings"
     ));
 
+    private static String cachedAppSignature = null;
+    private static List<Entry> cachedAppList = null;
+
+    static void invalidateCache() {
+        cachedAppSignature = null;
+        cachedAppList = null;
+    }
+
+    static boolean isLightCard(int[] grad) {
+        if (grad == null || grad.length == 0) return false;
+        int c = grad[0];
+        double lum = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c));
+        return lum > 195.0;
+    }
+
     static final class Entry {
         final String packageName;
         final String label;
@@ -174,9 +209,12 @@ final class AppCatalog {
         final Drawable rawIcon;
         final int[] gradient;
         final int specialIconRes;
+        final int brandIconRes;
+        final boolean horizontalBrand;
 
         Entry(String packageName, String label, Intent launchIntent,
-              Drawable icon, Drawable rawIcon, int[] gradient, int specialIconRes) {
+              Drawable icon, Drawable rawIcon, int[] gradient, int specialIconRes,
+              int brandIconRes, boolean horizontalBrand) {
             this.packageName = packageName;
             this.label = label;
             this.launchIntent = launchIntent;
@@ -184,6 +222,8 @@ final class AppCatalog {
             this.rawIcon = rawIcon;
             this.gradient = gradient;
             this.specialIconRes = specialIconRes;
+            this.brandIconRes = brandIconRes;
+            this.horizontalBrand = horizontalBrand;
         }
     }
 
@@ -480,7 +520,7 @@ final class AppCatalog {
     static boolean isStreamingOrMediaApp(String pkg) {
         if (pkg == null) return false;
         if (KNOWN_STREAMING.contains(pkg)) return true;
-        String lower = pkg.toLowerCase();
+        String lower = pkg.toLowerCase(java.util.Locale.ROOT);
         return lower.contains("video") || lower.contains("tv") || lower.contains("stream")
                 || lower.contains("iptv") || lower.contains("player") || lower.contains("movie")
                 || lower.contains("cinema") || lower.contains("tube") || lower.contains("netflix")
@@ -505,6 +545,14 @@ final class AppCatalog {
             if (!EXCLUDED.contains(pkg) && !byPkg.containsKey(pkg)) byPkg.put(pkg, ri);
         }
 
+        // Instant signature check avoids re-decoding all app bitmaps on every onResume()!
+        List<String> sigKeys = new ArrayList<>(byPkg.keySet());
+        Collections.sort(sigKeys);
+        String sig = sigKeys.toString();
+        if (sig.equals(cachedAppSignature) && cachedAppList != null) {
+            return new ArrayList<>(cachedAppList);
+        }
+
         List<Entry> list = new ArrayList<>();
         for (Map.Entry<String, ResolveInfo> e : byPkg.entrySet()) {
             String pkg = e.getKey();
@@ -522,11 +570,27 @@ final class AppCatalog {
                 rawIcon = ri.activityInfo.loadIcon(pm);
             } catch (RuntimeException ignored) {
             }
-            SeamlessVisual vis = buildSeamlessBrandVisual(ctx, pkg, rawIcon);
-            list.add(new Entry(pkg, label, launch, vis.emblem != null ? vis.emblem : rawIcon, rawIcon, vis.cardGrad, 0));
+            Integer customVec = CUSTOM_BRAND_ICONS.get(pkg);
+            int brandIconRes = (customVec != null) ? customVec : 0;
+            boolean horiz = HORIZONTAL_BRAND_PKGS.contains(pkg);
+
+            int[] knownGrad = BRAND_GRADIENTS.get(pkg);
+            Drawable normEmblem;
+            int[] grad;
+            if (brandIconRes != 0 && knownGrad != null) {
+                normEmblem = rawIcon;
+                grad = knownGrad;
+            } else {
+                SeamlessVisual vis = buildSeamlessBrandVisual(ctx, pkg, rawIcon);
+                normEmblem = vis.emblem != null ? vis.emblem : rawIcon;
+                grad = vis.cardGrad;
+            }
+            list.add(new Entry(pkg, label, launch, normEmblem, rawIcon, grad, 0, brandIconRes, horiz));
         }
 
-        Collections.sort(list, Comparator.comparing(a -> a.label.toLowerCase()));
+        Collections.sort(list, Comparator.comparing(a -> a.label.toLowerCase(java.util.Locale.ROOT)));
+        cachedAppSignature = sig;
+        cachedAppList = new ArrayList<>(list);
         return list;
     }
 
@@ -594,7 +658,7 @@ final class AppCatalog {
 
     static void sortAlphabetical(Context ctx, List<Entry> allApps) {
         List<Entry> sorted = new ArrayList<>(allApps);
-        Collections.sort(sorted, Comparator.comparing(a -> a.label.toLowerCase()));
+        Collections.sort(sorted, Comparator.comparing(a -> a.label.toLowerCase(java.util.Locale.ROOT)));
         List<String> pkgs = new ArrayList<>(sorted.size());
         for (Entry e : sorted) pkgs.add(e.packageName);
         saveList(ctx, KEY_APP_ORDER, pkgs);

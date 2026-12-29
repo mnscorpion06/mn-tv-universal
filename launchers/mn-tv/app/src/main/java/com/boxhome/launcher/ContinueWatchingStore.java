@@ -55,15 +55,22 @@ final class ContinueWatchingStore {
         final String name;
         final String year;
         final String backgroundUrl;
+        final String posterUrl;
         final String stremioUri;
 
         SearchHit(String id, String type, String name, String year, String backgroundUrl, String stremioUri) {
+            this(id, type, name, year, backgroundUrl, backgroundUrl, stremioUri);
+        }
+
+        SearchHit(String id, String type, String name, String year,
+                  String backgroundUrl, String posterUrl, String stremioUri) {
             this.id = id;
             this.type = type;
             this.name = name;
             this.year = year;
-            this.backgroundUrl = backgroundUrl;
-            this.stremioUri = stremioUri;
+            this.backgroundUrl = backgroundUrl != null ? backgroundUrl : "";
+            this.posterUrl = posterUrl != null ? posterUrl : "";
+            this.stremioUri = stremioUri != null ? stremioUri : "";
         }
     }
 
@@ -333,8 +340,37 @@ final class ContinueWatchingStore {
             return;
         }
         EXEC.execute(() -> {
-            List<SearchHit> hits = searchCinemetaSync(q, 6);
+            List<SearchHit> hits = searchCinemetaSync(q, 8);
             MAIN.post(() -> cb.onResults(hits));
+        });
+    }
+
+    /**
+     * Multi-hypothesis voice search across top recognized accent variants (Movies + TV Series ONLY).
+     * Deduplicates by IMDb ID so accented speech matches even when hypothesis #2 or #3 is exact!
+     */
+    static void searchCinemetaMultiAsync(List<String> queries, SearchCallback cb) {
+        if (queries == null || queries.isEmpty()) {
+            MAIN.post(() -> cb.onResults(Collections.emptyList()));
+            return;
+        }
+        final List<String> copy = new ArrayList<>(queries);
+        EXEC.execute(() -> {
+            Map<String, SearchHit> byId = new LinkedHashMap<>();
+            int maxTry = Math.min(3, copy.size());
+            for (int i = 0; i < maxTry && byId.size() < 16; i++) {
+                String q = copy.get(i);
+                if (q == null || q.trim().length() < 2) continue;
+                int lim = (i == 0) ? 12 : 6;
+                for (SearchHit h : searchCinemetaSync(q.trim(), lim)) {
+                    if (!byId.containsKey(h.id)) {
+                        byId.put(h.id, h);
+                    }
+                }
+                if (i == 0 && byId.size() >= 8) break;
+            }
+            List<SearchHit> out = new ArrayList<>(byId.values());
+            MAIN.post(() -> cb.onResults(out));
         });
     }
 
@@ -342,8 +378,17 @@ final class ContinueWatchingStore {
         List<SearchHit> out = new ArrayList<>();
         try {
             String enc = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
-            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/series/top/search=" + enc + ".json", "series", query, out, limit);
-            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/movie/top/search=" + enc + ".json", "movie", query, out, limit);
+            int half = Math.max(4, limit / 2);
+            List<SearchHit> movies = new ArrayList<>();
+            List<SearchHit> series = new ArrayList<>();
+            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/movie/top/search=" + enc + ".json", "movie", query, movies, half + 2);
+            parseCinemetaSearch("https://v3-cinemeta.strem.io/catalog/series/top/search=" + enc + ".json", "series", query, series, half + 2);
+            // Interleave movies & TV series so both types always surface prominently!
+            int m = 0, s = 0;
+            while (out.size() < limit && (m < movies.size() || s < series.size())) {
+                if (m < movies.size() && out.size() < limit) out.add(movies.get(m++));
+                if (s < series.size() && out.size() < limit) out.add(series.get(s++));
+            }
         } catch (Throwable ignored) {
         }
         return out;
@@ -382,11 +427,15 @@ final class ContinueWatchingStore {
                 if (id.isEmpty() || name.isEmpty()) continue;
                 String year = m.optString("releaseInfo", m.optString("year", ""));
                 String bg = m.optString("background", "");
+                String poster = m.optString("poster", "");
                 if (bg.isEmpty() && id.startsWith("tt")) {
                     bg = "https://images.metahub.space/background/large/" + id + "/img";
                 }
-                if (bg.isEmpty()) bg = m.optString("poster", "");
-                SearchHit hit = new SearchHit(id, type, name, year, bg, "stremio:///detail/" + type + "/" + id);
+                if (poster.isEmpty() && id.startsWith("tt")) {
+                    poster = "https://images.metahub.space/poster/medium/" + id + "/img";
+                }
+                if (bg.isEmpty()) bg = poster;
+                SearchHit hit = new SearchHit(id, type, name, year, bg, poster, "stremio:///detail/" + type + "/" + id);
                 if (name.trim().equalsIgnoreCase(qLower)) exact.add(hit);
                 else partial.add(hit);
             }

@@ -18,7 +18,7 @@ param(
     [string]$AdbPath = "",
     [switch]$DryRun,
     [switch]$SkipDebloat,
-    [switch]$SkipBackupLauncher,
+    [switch]$IncludeBackupLauncher,
     [switch]$Yes
 )
 
@@ -251,7 +251,9 @@ $cfApk = Join-Path $RepoRoot "dist\CleanFrame-AndroidTV.apk"
 if (-not (Test-Path $cfApk)) { $cfApk = Join-Path $RepoRoot "launchers\cleanframe-android\app\build\outputs\apk\release\app-release.apk" }
 
 Write-Host ("  MN TV APK       : {0}" -f $(if (Test-Path $mnApk) { $mnApk } else { "Not built yet (run .\scripts\build_all.ps1)" }))
-Write-Host ("  CleanFrame APK  : {0}" -f $(if (Test-Path $cfApk) { $cfApk } else { "Not built yet (run .\scripts\build_all.ps1)" }))
+if ($IncludeBackupLauncher) {
+    Write-Host ("  CleanFrame APK  : {0}" -f $(if (Test-Path $cfApk) { $cfApk } else { "Not built" }))
+}
 
 if ($DryRun) {
     Write-Banner "Dry Run Complete - No Changes Made to TV"
@@ -353,7 +355,7 @@ if (Test-Path $mnApk) {
     Write-Host "  [!] MN TV APK not found. Run .\scripts\build_all.ps1 first to compile APKs." -ForegroundColor Yellow
 }
 
-if (-not $SkipBackupLauncher -and (Test-Path $cfApk)) {
+if ($IncludeBackupLauncher -and (Test-Path $cfApk)) {
     Write-Host "  Installing CleanFrame (Backup Launcher)..." -ForegroundColor Cyan
     Write-Host (Run-AdbRaw @("-s", $script:DeviceSerial, "install", "-r", $cfApk))
     Invoke-Adb @("shell", "cmd package compile -m speed -f com.cleanframe.tv") | Out-Null

@@ -2,6 +2,7 @@ package com.boxhome.launcher;
 
 import android.content.Context;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -9,10 +10,16 @@ import androidx.recyclerview.widget.RecyclerView;
 
 /**
  * Horizontal RecyclerView that strictly locks LEFT/RIGHT D-pad navigation inside the same row,
- * pre-lays out neighboring off-screen cards, and prevents FocusFinder from jumping up/out
- * after rapid clicks or at row edges.
+ * pre-lays out neighboring off-screen cards, and triggers Apple tvOS 3D Boundary Nudge Bounce
+ * (+/-10dp translate + +/-5 deg 3D tilt, 90ms out / 340ms elastic snap-back) at row edges!
  */
 final class LockedHorizontalRecyclerView extends RecyclerView {
+
+    interface OnBoundaryHitListener {
+        void onBoundaryHit(View edgeCard, int direction);
+    }
+
+    private OnBoundaryHitListener boundaryHitListener;
 
     LockedHorizontalRecyclerView(Context context) {
         super(context);
@@ -34,14 +41,18 @@ final class LockedHorizontalRecyclerView extends RecyclerView {
                 return super.onInterceptFocusSearch(focused, direction);
             }
         };
-        lm.setInitialPrefetchItemCount(8);
+        lm.setInitialPrefetchItemCount(4);
         setLayoutManager(lm);
-        setItemViewCacheSize(16);
+        setItemViewCacheSize(4);
         setHasFixedSize(false);
         setClipChildren(false);
         setClipToPadding(false);
         setItemAnimator(null);
         setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
+    }
+
+    void setOnBoundaryHitListener(OnBoundaryHitListener l) {
+        this.boundaryHitListener = l;
     }
 
     @Override
@@ -64,7 +75,15 @@ final class LockedHorizontalRecyclerView extends RecyclerView {
 
         int targetPos = (direction == FOCUS_RIGHT) ? (curPos + 1) : (curPos - 1);
         if (targetPos < 0 || targetPos >= count) {
-            // Clamp strictly at row ends — NEVER escape upward/downward on Left/Right!
+            // Exact Apple tvOS 3D Boundary Nudge Bounce at row ends!
+            View bounceTarget = child;
+            if (child instanceof ViewGroup && ((ViewGroup) child).getChildCount() > 0) {
+                bounceTarget = ((ViewGroup) child).getChildAt(0);
+            }
+            MotionEngine.triggerBoundaryBounce(bounceTarget, direction);
+            if (boundaryHitListener != null) {
+                boundaryHitListener.onBoundaryHit(bounceTarget, direction);
+            }
             return focused;
         }
 
@@ -74,7 +93,6 @@ final class LockedHorizontalRecyclerView extends RecyclerView {
             return nextVh.itemView;
         }
 
-        // Off-screen item not yet attached: scroll immediately and focus once attached
         scrollToPosition(targetPos);
         post(() -> {
             ViewHolder vh = findViewHolderForAdapterPosition(targetPos);

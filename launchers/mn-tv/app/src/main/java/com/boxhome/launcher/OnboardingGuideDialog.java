@@ -42,38 +42,38 @@ final class OnboardingGuideDialog {
 
     private static final Step[] STEPS = {
             new Step(
-                    "STEP 1 OF 5  •  WHAT'S NEW",
-                    "Welcome to MN TV v4.0",
-                    "Your TV launcher has been upgraded to the new Prototype C interface — featuring crisp white-pill navigation, tactile focus zoom, smooth cross-dissolve transitions, and modern navigation sounds.",
-                    "Tip: Use Left / Right on the top bar to switch sections instantly without pressing OK.",
+                    "STEP 1 OF 5  •  UNIVERSAL ANDROID TV",
+                    "Welcome to MN TV",
+                    "MN TV automatically adapts to any Android TV, Google TV, Fire TV, or AOSP TV box — featuring Liquid Glass surfaces, 3D tilt & focus zoom, smooth shared-axis tab transitions, and tactile navigation sounds.",
+                    "Tip: Use Left / Right on the top bar to switch tabs smoothly. Set MN TV as Default Home anytime in Customize → System & Setup.",
                     R.drawable.ic_sparkle, 0xFF4F8DFF
             ),
             new Step(
-                    "STEP 2 OF 5  •  TOP BAR & CONTROLS",
-                    "Search, Settings & Live Status",
-                    "Everything you need sits cleanly at the top: Search finds apps and movies in seconds, the Settings gear opens quick TV & device controls, and the live Wi-Fi / Ethernet icon & Clock keep you informed.",
-                    "Tip: Select your Profile avatar on the top-right to customize your badge or sign into Nuvio Cloud.",
+                    "STEP 2 OF 5  •  TOP BAR & VOICE SEARCH",
+                    "Voice Search, Settings & Profile",
+                    "Search movies & TV series by voice or keyboard, roll a personalized Random Movie pick, open Device Settings, monitor live Wi-Fi / Ethernet & Clock, and pick from 56 Profile Avatars.",
+                    "Tip: Clicking any search result launches directly into your installed media app.",
                     R.drawable.ic_search, 0xFF38BDF8
             ),
             new Step(
                     "STEP 3 OF 5  •  HOME & REAL-TIME SYNC",
                     "Cinema Hero & Live Progress",
-                    "The Hero banner highlights your real-time Continue Watching or trending titles. Press Watch / Resume to jump straight in, or tap the Watch Later icon to save any movie or series directly into Library.",
-                    "Tip: Your Nuvio progress and Watch Later list sync automatically in real time on-box.",
+                    "The Hero banner highlights live Continue Watching or trending movies & TV series, with Poster Ambient backdrops that adapt colors live. Save titles to Watch Later right from Home.",
+                    "Tip: Auto-adapts to your installed apps — no third-party apps required, with built-in Nuvio Cloud Sync when installed.",
                     R.drawable.ic_play, 0xFFF7CF79
             ),
             new Step(
                     "STEP 4 OF 5  •  APPS & LIBRARY",
                     "Your Apps & Organized Library",
-                    "Browse your favorite rectangular app cards on Home or view all installed apps in the 6-column Apps grid. Open Library anytime to see Watch Later, Continue Watching, and your synced Nuvio catalog.",
-                    "Tip: Press and HOLD OK on any app card on Home to reorder or pin your favorite apps.",
+                    "Browse your favorite apps on Home or view every installed TV app in the Apps grid. Open Library anytime for Watch Later, real-time Continue Watching, and synced catalogs.",
+                    "Tip: Press and HOLD OK on any app card on Home to reorder or pin your favorites.",
                     R.drawable.ic_grid, 0xFFA78BFA
             ),
             new Step(
-                    "STEP 5 OF 5  •  CUSTOMIZE & UPDATES",
-                    "Personalize, Update & Send Feedback",
-                    "Open Customize to change Icon Style, Backdrop, Hero Highlights, or Nuvio Cloud Sync. At the bottom of Home, use Check for Updates for future releases or Feedback to scan & send a quick email from your phone.",
-                    "You're all set — press Start Using MN TV to explore your new system!",
+                    "STEP 5 OF 5  •  CUSTOMIZE & GITHUB UPDATES",
+                    "Universal Setup & Online Updates",
+                    "Open Customize → System & Setup to configure Default Home, Boot Redirect, and Continue Watching on any TV firmware without a PC. Use Check for Updates below Home for verified GitHub OTA updates.",
+                    "You're all set — press Start Using MN TV to explore!",
                     R.drawable.ic_settings, 0xFF34D399
             )
     };

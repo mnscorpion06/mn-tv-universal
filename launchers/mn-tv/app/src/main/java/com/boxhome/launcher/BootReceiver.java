@@ -3,11 +3,10 @@ package com.boxhome.launcher;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.UserManager;
 
 /**
- * Launches MN TV immediately on BOOT_COMPLETED and USER_UNLOCKED once user storage is unlocked
- * so the box lands straight on MN TV after every reboot without disabling stock launchers.
+ * Launches MN TV immediately on LOCKED_BOOT_COMPLETED, BOOT_COMPLETED, and USER_UNLOCKED
+ * (directBootAware MainActivity safely boots straight into MN TV without waiting in any OEM launcher).
  */
 public class BootReceiver extends BroadcastReceiver {
 
@@ -15,11 +14,9 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
+        if (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_USER_UNLOCKED.equals(action)) {
-            UserManager um = context.getSystemService(UserManager.class);
-            if (um != null && !um.isUserUnlocked()) return;
             try {
                 Intent home = new Intent(Intent.ACTION_MAIN);
                 home.addCategory(Intent.CATEGORY_HOME);

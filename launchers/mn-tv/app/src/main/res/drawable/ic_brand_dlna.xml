@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="30dp"
+    android:viewportWidth="36"
+    android:viewportHeight="30">
+    <!-- Crisp white cast/DLNA TV frame with wireless waves matching reference -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4,11 V7 C4,5.3 5.3,4 7,4 H29 C30.7,4 32,5.3 32,7 V23 C32,24.7 30.7,26 29,26 H20" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:pathData="M4,22 A4,4 0 0,1 8,26 M4,17.5 A8.5,8.5 0 0,1 12.5,26 M4,13 A13,13 0 0,1 17,26" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,24.6 A1.6,1.6 0 1,0 5.6,26.2 A1.6,1.6 0 1,0 4,24.6 Z" />
+</vector>
