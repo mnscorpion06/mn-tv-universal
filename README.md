@@ -12,19 +12,20 @@ A **standalone, zero-PC, universal Android TV Home launcher APK (`MN-TV-universa
 
 ## Install Directly on Any TV from GitHub (No PC Required)
 
-### Direct APK Download
-- **Latest Signed APK:** [Download `MN-TV-universal.apk`](https://github.com/mnscorpion06/mn-tv-universal/releases/latest/download/MN-TV-universal.apk)
-- **All Releases & Checksums:** [GitHub Releases](https://github.com/mnscorpion06/mn-tv-universal/releases)
+### Direct APK Download (Included Right in This Repository)
+- **APK File in Repo:** [`MN-TV-universal.apk`](MN-TV-universal.apk)
+- **Direct Raw Download URL:** `https://github.com/mnscorpion06/mn-tv-universal/raw/main/MN-TV-universal.apk`
+- **Releases & OTA Manifest:** [GitHub Releases](https://github.com/mnscorpion06/mn-tv-universal/releases/latest)
 
 ### Step-by-Step TV Install (Downloader App, Browser, or USB)
 1. **Option A — Downloader App (Fastest on Android TV / Google TV / Fire TV):**
    - Open the **Downloader** app (or any TV browser) and enter:
      ```text
-     https://github.com/mnscorpion06/mn-tv-universal/releases/latest/download/MN-TV-universal.apk
+     https://github.com/mnscorpion06/mn-tv-universal/raw/main/MN-TV-universal.apk
      ```
    - Allow **Install Unknown Apps** when prompted and tap **Install**.
 2. **Option B — USB Flash Drive:**
-   - Download `MN-TV-universal.apk` on a phone or PC, copy it to an **NTFS or FAT32** USB drive, plug it into your TV, and open the APK with your TV's file manager.
+   - Click [`MN-TV-universal.apk`](MN-TV-universal.apk) right here in this repository → **Download**, copy it to an **NTFS or FAT32** USB drive, plug it into your TV, and install it with your TV's file manager.
 3. **One-Tap Universal Setup Inside the App (No PC / No ADB Needed):**
    - Open **MN TV** → go to **Customize → System & Setup → Universal TV & Firmware Setup**.
    - MN TV auto-detects your TV firmware and gives 1-click shortcuts to:
@@ -32,6 +33,14 @@ A **standalone, zero-PC, universal Android TV Home launcher APK (`MN-TV-universa
      - **Enable Home Button & Boot Redirect** (Accessibility handover — never disables stock OEM launchers, so your TV can never soft-brick)
      - **Enable Real-Time Continue Watching** (Notification access for live playback tracking)
      - **Allow GitHub Online Updates** (enables 1-click signed OTA updates from GitHub Releases)
+
+---
+
+## Screenshots
+
+| MN TV Cinema Home | Unified Library & Real-Time Sync |
+| :---: | :---: |
+| ![MN TV Cinema Home](docs/screenshots/mn-tv-cinema.jpg) | ![MN TV Library & Sync](docs/screenshots/mn-tv-library.jpg) |
 
 ---
 
